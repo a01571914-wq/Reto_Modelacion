@@ -74,7 +74,8 @@ def getAgents():
             # print(f"AGENTS: {agents}")
 
             agentPositions = [
-                {"id": str(a.unique_id), "x": coordinate[0], "y": 1, "z": coordinate[1]}
+                {"id": str(a.unique_id), "x": coordinate[0], "y": 1, "z": coordinate[1],
+                 "direction": cityModel.road_direction(coordinate)}
                 for (coordinate, a) in agents
             ]
             # print(f"AGENT POSITIONS: {agentPositions}")
@@ -121,6 +122,50 @@ def getObstacles():
             return jsonify({"message": "Error with obstacle positions"}), 500
 
 
+# Función de ayuda: posiciones de todos los agentes de un tipo
+def positionsOf(agentType):
+    return [
+        {"id": str(a.unique_id), "x": a.cell.coordinate[0], "y": 1, "z": a.cell.coordinate[1]}
+        for a in cityModel.agents_by_type.get(agentType, [])
+    ]
+
+
+@app.route("/getTrafficLights", methods=["GET"])
+@cross_origin()
+def getTrafficLights():
+    try:
+        lights = positionsOf(Traffic_Light)
+        for data, light in zip(lights, cityModel.agents_by_type.get(Traffic_Light, [])):
+            data["state"] = light.state
+        return jsonify({"positions": lights})
+    except Exception as e:
+        print(e)
+        return jsonify({"message": "Error with traffic lights"}), 500
+
+
+@app.route("/getRoads", methods=["GET"])
+@cross_origin()
+def getRoads():
+    try:
+        roads = positionsOf(Road)
+        for data, road in zip(roads, cityModel.agents_by_type.get(Road, [])):
+            data["direction"] = road.direction
+        return jsonify({"positions": roads})
+    except Exception as e:
+        print(e)
+        return jsonify({"message": "Error with roads"}), 500
+
+
+@app.route("/getDestinations", methods=["GET"])
+@cross_origin()
+def getDestinations():
+    try:
+        return jsonify({"positions": positionsOf(Destination)})
+    except Exception as e:
+        print(e)
+        return jsonify({"message": "Error with destinations"}), 500
+
+
 # This route will be used to update the model
 @app.route("/update", methods=["GET"])
 @cross_origin()
@@ -135,6 +180,9 @@ def updateModel():
                 {
                     "message": f"Model updated to step {currentStep}.",
                     "currentStep": currentStep,
+                    "running": cityModel.running,
+                    "activeCars": len(cityModel.agents_by_type.get(Car, [])),
+                    "arrived": cityModel.arrived,
                 }
             )
         except Exception as e:

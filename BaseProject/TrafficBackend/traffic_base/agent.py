@@ -2,23 +2,76 @@ from mesa.discrete_space import CellAgent, FixedAgent
 
 class Car(CellAgent):
     """
-    Agent that moves randomly.
+    Coche de una casilla que sigue su ruta de A* hasta su destino.
     """
-    def __init__(self, model, cell):
-        """
-        Creates a new random agent.
-        Args:
-            model: Model reference for the agent
-            cell: The initial position of the agent
-        """
+    def __init__(self, model, cell, destination):
         super().__init__(model)
         self.cell = cell
+        self.destination = destination
+        self.path = model.find_path(cell.coordinate, destination.cell.coordinate)
+        self.waiting = 0          # cuántos steps lleva parado
+        self.in_traffic = False   # True si tiene coche enfrente Y atrás
+
+    def has_car(self, pos):
+        if pos is None:
+            return False
+        return any(isinstance(a, Car) for a in self.model.grid[pos].agents)
+
+    def red_light(self, pos):
+        for a in self.model.grid[pos].agents:
+            if isinstance(a, Traffic_Light) and a.state is False:
+                return True
+        return False
+
+    def front_cell(self):
+        """Siguiente casilla de la ruta."""
+        return self.path[1] if len(self.path) > 1 else None
+
+    def back_cell(self):
+        """Casilla de atrás, según la dirección de la calle donde está."""
+        d = self.model.road_direction(self.cell.coordinate)
+        if d is None:
+            return None
+        dx, dy = self.model.MOVES[d]
+        x, y = self.cell.coordinate
+        back = (x - dx, y - dy)
+        if self.model.road_direction(back) is None:
+            return None
+        return back
 
     def step(self):
-        """ 
-        Determines the new direction it will take, and then moves
-        """
-        pass
+        front = self.front_cell()
+        if front is None:          # sin ruta: intenta calcularla otra vez
+            self.path = self.model.find_path(self.cell.coordinate,
+                                             self.destination.cell.coordinate)
+            return
+
+        # Semáforo en rojo enfrente: esperar (no cuenta como tráfico)
+        if self.red_light(front):
+            return
+
+        # Detección de tráfico: casilla de enfrente y de atrás
+        if self.has_car(front):
+            self.waiting += 1
+            self.in_traffic = self.has_car(self.back_cell())
+            # 3 steps atorado con coches enfrente y atrás: busco otra ruta
+            if self.in_traffic and self.waiting >= 3:
+                self.path = self.model.find_path(self.cell.coordinate,
+                                                 self.destination.cell.coordinate,
+                                                 avoid_traffic=True)
+                self.waiting = 0
+            return
+
+        # Moverse
+        self.waiting = 0
+        self.in_traffic = False
+        self.cell = self.model.grid[front]
+        self.path.pop(0)
+
+        # Llegué: me quito de la simulación
+        if self.cell.coordinate == self.destination.cell.coordinate:
+            self.model.arrived += 1
+            self.remove()
 
 class Traffic_Light(FixedAgent):
     """
