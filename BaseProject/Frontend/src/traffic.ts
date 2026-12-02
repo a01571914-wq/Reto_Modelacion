@@ -23,7 +23,7 @@ import { Light3D } from '../libs/light3d.ts';                       // Paso 2
 import { ObjLoader, type ObjArrays } from '../libs/obj_loader.js';  // Paso 3
 
 // Functions and arrays for the communication with the API
-import { agents, obstacles, roads, destinations, trafficLights, stats,
+import { agents, turns, obstacles, roads, destinations, trafficLights, stats,
          initAgentsModel, update, getAgents, getObstacles,
          getRoads, getDestinations, getTrafficLights } from '../libs/api_connection.js';
 
@@ -48,12 +48,22 @@ import ramoneObj from '../assets/models/Ramone.obj?raw';
 import ramoneMtl from '../assets/models/Ramone.mtl?raw';
 import modelObj from '../assets/models/model.obj?raw';
 import modelMtl from '../assets/models/model.mtl?raw';
+import sheriffObj from '../assets/models/Sheriff.obj?raw';
+import sheriffMtl from '../assets/models/Sheriff.mtl?raw';
+import docHudsonObj from '../assets/models/dochudson.obj?raw';
+import docHudsonMtl from '../assets/models/dochudson.mtl?raw';
+import sallyObj from '../assets/models/sally.obj?raw';
+import sallyMtl from '../assets/models/sally.mtl?raw';
+import floObj from '../assets/models/Flo.obj?raw';
+import floMtl from '../assets/models/Flo.mtl?raw';
 import stoplightObj from '../assets/models/stoplight_1.obj?raw';
 import stoplightMtl from '../assets/models/stoplight_1.mtl?raw';
 import cubeObj from '../assets/models/cube_normals.obj?raw';
+import cozyConeObj from '../assets/models/cozycone9_sketchfab.obj?raw';
+import cozyConeMtl from '../assets/models/cozycone9_sketchfab.mtl?raw';
 
 // Nombres de los modelos de auto. Cada auto nuevo toma uno al azar.
-const CAR_MODELS = ['mcqueen', 'luigi', 'filmore', 'francesco', 'guido', 'mater', 'ramone', 'model'];
+const CAR_MODELS = ['mcqueen', 'luigi', 'filmore', 'francesco', 'guido', 'mater', 'ramone', 'model', 'sheriff', 'dochudson', 'sally', 'flo'];
 
 
 class TrafficScene extends Scene {
@@ -102,17 +112,24 @@ class TrafficScene extends Scene {
         this.loadCar('guido', guidoObj, guidoMtl, [0.2, 0.45, 0.85, 1.0], '+z');
         this.loadCar('mater', materObj, materMtl, [0.55, 0.4, 0.25, 1.0], '+z');
         this.loadCar('ramone', ramoneObj, ramoneMtl, [0.6, 0.2, 0.7, 1.0], '+z');
-        this.loadCar('model', modelObj, modelMtl, [0.5, 0.5, 0.5, 1.0], '+z');
+        // Chick Hicks: su frente esta hacia +X en el OBJ, no hacia +Z
+        this.loadCar('model', modelObj, modelMtl, [0.5, 0.5, 0.5, 1.0], '+x');
+        // Estos 4 no los he podido revisar: si alguno va de lado o de
+        // reversa, cambia su ultimo parametro ('+x', '-x', '+z' o '-z').
+        this.loadCar('sheriff', sheriffObj, sheriffMtl, [0.1, 0.1, 0.1, 1.0], '+z');
+        this.loadCar('dochudson', docHudsonObj, docHudsonMtl, [0.1, 0.15, 0.4, 1.0], '+z');
+        this.loadCar('sally', sallyObj, sallyMtl, [0.3, 0.6, 0.85, 1.0], '+z');
+        this.loadCar('flo', floObj, floMtl, [0.35, 0.75, 0.7, 1.0], '+z');
 
         // El semaforo se pinta de verde o rojo segun su estado
         this.loadModel('trafficLight', stoplightObj, stoplightMtl, 0.4);
         this.loadModel('building', cubeObj, '', 0.45, [0.55, 0.6, 0.7, 1.0]);
         this.loadModel('road', cubeObj, '', 0.5, [0.25, 0.25, 0.25, 1.0]);
-        this.loadModel('destination', cubeObj, '', 0.4, [0.1, 0.8, 0.3, 1.0]);
 
-        // La calle y el destino son losetas planas (escala en Y pequena)
+        this.loadCar('destination', cozyConeObj, cozyConeMtl, [0.95, 0.45, 0.1, 1.0], '+x', 0.8);
+
+        // La calle es una loseta plana (escala en Y pequena)
         this.getObject('road').transforms.s.y = 0.05;
-        this.getObject('destination').transforms.s.y = 0.1;
     }
 
     /*
@@ -142,10 +159,10 @@ class TrafficScene extends Scene {
      *  - Lo gira para que su frente ('nose') quede hacia +X, que es la
      *    direccion "Right" (0 grados) de setHeading en api_connection.ts.
      *  - Lo centra en X y Z, y lo apoya en el suelo (Y minima = 0).
-     *  - Lo escala para que su lado mas largo mida 0.9 (cabe en una celda).
+     *  - Lo escala para que su lado mas largo mida 'fit' (0.9 = cabe en una celda).
      */
     loadCar(name: string, objString: string, mtlString: string,
-            color: Color, nose: '+x' | '-x' | '+z' | '-z'): void {
+            color: Color, nose: '+x' | '-x' | '+z' | '-z', fit: number = 0.9): void {
         const loader = new ObjLoader();
         loader.loadMtl(mtlString);
         const objArrays: ObjArrays = loader.loadObj(objString);
@@ -173,7 +190,7 @@ class TrafficScene extends Scene {
             }
         }
         const size = Math.max(max[0] - min[0], max[2] - min[2]);
-        const s = 0.9 / size;
+        const s = fit / size;
         const cx = (min[0] + max[0]) / 2;
         const cz = (min[2] + max[2]) / 2;
 
@@ -304,6 +321,17 @@ class TrafficScene extends Scene {
                 a[1] + (b[1] - a[1]) * t,
                 a[2] + (b[2] - a[2]) * t,
             );
+
+            // Giro gradual: de turn.from a turn.to con el mismo t.
+            // diff se ajusta a [-PI, PI] para girar por el lado mas corto
+            // (de 350 a 10 grados gira 20, no 340).
+            const turn = turns.get(car.id);
+            if (turn) {
+                let diff = turn.to - turn.from;
+                diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+                car.transforms.rr.y = turn.from + diff * t;
+            }
+
             this.prepareObject(car, viewProjectionMatrix, pos);
         }
     }

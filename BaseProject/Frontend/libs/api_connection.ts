@@ -43,6 +43,18 @@ function setHeading(object: Object3DProgram, direction: string): void {
     object.transforms.rr.y = deg * Math.PI / 180;
 }
 
+// Giro gradual: para cada auto se guarda el angulo de antes (from) y el
+// de ahora (to), en radianes. traffic.ts gira de from a to mientras el
+// auto avanza, usando el mismo t de la interpolacion de la posicion.
+export const turns = new Map<string, { from: number, to: number }>();
+
+// Angulo hacia donde se movio el auto. Con M4.rotationY el frente (+X)
+// queda en (cos, 0, -sin), asi que: cos = dx, -sin = dz.
+// Funciona tambien en diagonal (cambio de carril): da 45 grados.
+function angleFromMove(dx: number, dz: number): number {
+    return Math.atan2(-dz, dx);
+}
+
 async function fetchPositions(endpoint: string): Promise<any[]> {
     const response = await fetch(agent_server_uri + endpoint);
     if (!response.ok) return [];
@@ -100,6 +112,7 @@ export async function getAgents(
         for (let i = agents.length - 1; i >= 0; i--) {
             if (!incoming.has(agents[i].id)) {
                 scene.removeObject('car' + agents[i].id);
+                turns.delete(agents[i].id);
                 agents.splice(i, 1);
             }
         }
@@ -121,11 +134,24 @@ export async function getAgents(
                 car.setPosition(a.x, GROUND_Y, a.z);
                 car.oldPosArray = car.posArray;     // new car: no interpolation
                 agents.push(car);
+                // Auto nuevo: mira hacia donde va su calle, sin girar
+                setHeading(car, a.direction);
+                const start = car.transforms.rr.y;
+                turns.set(id, { from: start, to: start });
             } else {
+                const turn = turns.get(id)!;
+                const dx = a.x - car.transforms.t.x;
+                const dz = a.z - car.transforms.t.z;
                 car.oldPosArray = car.posArray;
                 car.setPosition(a.x, GROUND_Y, a.z);
+
+                // El giro empieza donde termino el anterior
+                turn.from = turn.to;
+                // Si se movio, mira hacia donde se movio. Si no, se queda igual.
+                if (dx != 0 || dz != 0) {
+                    turn.to = angleFromMove(dx, dz);
+                }
             }
-            setHeading(car, a.direction);
         }
     } catch (error) {
         console.log(error);

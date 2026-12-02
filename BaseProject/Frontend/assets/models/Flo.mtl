@@ -1,0 +1,24 @@
+# exported by https://3dviewer.net
+newmtl Cars3_Flo_Body1
+Kd 1 1 1
+d 1
+map_Kd Binary_0.jpeg
+newmtl Cars3_Flo_BrakeLights
+Kd 1 1 1
+d 1
+map_Kd Binary_1.png
+newmtl Cars3_Flo_Headlights
+Kd 1 1 1
+d 1
+map_Kd Binary_2.jpeg
+newmtl Cars3_Flo_Eyes_AvaShader
+Kd 1 1 1
+d 1
+map_Kd Binary_3.jpeg
+newmtl Cars2_McQueen_Petersen_Glass1
+Kd 0.7176470588235294 0.7176470588235294 0.7176470588235294
+d 1
+newmtl Cars3_Flo_Tires
+Kd 1 1 1
+d 1
+map_Kd Binary_4.jpeg
