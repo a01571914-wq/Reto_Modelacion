@@ -36,12 +36,24 @@ import mcqueenObj from '../assets/models/LightingMcqueen.obj?raw';
 import mcqueenMtl from '../assets/models/LightingMcqueen.mtl?raw';
 import luigiObj from '../assets/models/Luigi.obj?raw';
 import luigiMtl from '../assets/models/Luigi.mtl?raw';
+import filmoreObj from '../assets/models/Filmore.obj?raw';
+import filmoreMtl from '../assets/models/Filmore.mtl?raw';
+import francescoObj from '../assets/models/FrancescoBernoulli.obj?raw';
+import francescoMtl from '../assets/models/FrancescoBernoulli.mtl?raw';
+import guidoObj from '../assets/models/Guido.obj?raw';
+import guidoMtl from '../assets/models/Guido.mtl?raw';
+import materObj from '../assets/models/Mater.obj?raw';
+import materMtl from '../assets/models/Mater.mtl?raw';
+import ramoneObj from '../assets/models/Ramone.obj?raw';
+import ramoneMtl from '../assets/models/Ramone.mtl?raw';
+import modelObj from '../assets/models/model.obj?raw';
+import modelMtl from '../assets/models/model.mtl?raw';
 import stoplightObj from '../assets/models/stoplight_1.obj?raw';
 import stoplightMtl from '../assets/models/stoplight_1.mtl?raw';
 import cubeObj from '../assets/models/cube_normals.obj?raw';
 
 // Nombres de los modelos de auto. Cada auto nuevo toma uno al azar.
-const CAR_MODELS = ['mcqueen', 'luigi'];
+const CAR_MODELS = ['mcqueen', 'luigi', 'filmore', 'francesco', 'guido', 'mater', 'ramone', 'model'];
 
 
 class TrafficScene extends Scene {
@@ -85,6 +97,13 @@ class TrafficScene extends Scene {
         // apunta el frente del modelo en su archivo OBJ.
         this.loadCar('mcqueen', mcqueenObj, mcqueenMtl, [0.85, 0.05, 0.05, 1.0], '+z');
         this.loadCar('luigi', luigiObj, luigiMtl, [0.95, 0.8, 0.1, 1.0], '+z');
+        this.loadCar('filmore', filmoreObj, filmoreMtl, [0.45, 0.75, 0.55, 1.0], '+z');
+        this.loadCar('francesco', francescoObj, francescoMtl, [0.75, 0.15, 0.2, 1.0], '+z');
+        this.loadCar('guido', guidoObj, guidoMtl, [0.2, 0.45, 0.85, 1.0], '+z');
+        this.loadCar('mater', materObj, materMtl, [0.55, 0.4, 0.25, 1.0], '+z');
+        this.loadCar('ramone', ramoneObj, ramoneMtl, [0.6, 0.2, 0.7, 1.0], '+z');
+        this.loadCar('model', modelObj, modelMtl, [0.5, 0.5, 0.5, 1.0], '+z');
+
         // El semaforo se pinta de verde o rojo segun su estado
         this.loadModel('trafficLight', stoplightObj, stoplightMtl, 0.4);
         this.loadModel('building', cubeObj, '', 0.45, [0.55, 0.6, 0.7, 1.0]);

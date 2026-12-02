@@ -1,0 +1,16 @@
+# exported by https://3dviewer.net
+newmtl Chick_body
+Kd 1 1 1
+d 1
+map_Kd Binary_0.png
+newmtl eyes_white
+Kd 1 1 1
+d 1
+newmtl Chick_wheel
+Kd 1 1 1
+d 1
+map_Kd Binary_1.png
+newmtl Chick_eye
+Kd 1 1 1
+d 1
+map_Kd Binary_2.png

@@ -1,0 +1,25 @@
+# exported by https://3dviewer.net
+newmtl Material.001
+Kd 1 1 1
+d 1
+map_Kd Binary_0.png
+newmtl Material.002
+Kd 1 1 1
+d 1
+map_Kd Binary_1.png
+newmtl Material.003
+Kd 1 1 1
+d 1
+map_Kd Binary_2.jpeg
+newmtl Material.004
+Kd 1 1 1
+d 1
+map_Kd Binary_3.png
+newmtl Material.005
+Kd 1 1 1
+d 1
+map_Kd Binary_4.jpeg
+newmtl Material.006
+Kd 1 1 1
+d 1
+map_Kd Binary_5.jpeg
