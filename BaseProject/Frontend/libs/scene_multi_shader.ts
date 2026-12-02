@@ -72,6 +72,11 @@ export abstract class Scene {
         return object;
     }
 
+    // Removes an object from the scene (used when a car leaves the simulation)
+    removeObject(name: string): void {
+        this.objects.delete(name);
+    }
+
     // Duplicates an existing object under a new name, reusing its geometry
     // template (no GPU work) with independent transforms/color. Useful for
     // populating a scene with many copies of the same shape.

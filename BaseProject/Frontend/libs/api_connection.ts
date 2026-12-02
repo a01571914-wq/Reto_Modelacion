@@ -8,7 +8,7 @@
 
 'use strict';
 
-import { randomColor } from '../libs/color.ts';
+import { randomColor, type Color } from '../libs/color.ts';
 import { Object3DProgram } from './object3d_multi_shader';
 import { Scene } from '../libs/scene_multi_shader.js';
 
@@ -18,6 +18,34 @@ const agent_server_uri = "http://localhost:8585/";
 // Initialize arrays to store agents and obstacles
 export const agents: Object3DProgram[] = [];
 export const obstacles: Object3DProgram[] = [];
+export const trafficLights: Object3DProgram[] = [];
+
+// Data from /update, shown in the GUI
+export const stats = { currentStep: 0, activeCars: 0, arrived: 0, running: true };
+
+// The server sends y = 1, but here the ground is y = 0
+const GROUND_Y = 0;
+const GREEN: Color = [0.1, 0.8, 0.2, 1];
+const RED: Color = [0.9, 0.1, 0.1, 1];
+
+// Y rotation in degrees. With M4.rotationY, 90 degrees sends +X to -Z,
+// so "Up" (+Z) is 270. If the car goes backwards, add 180 to all of them.
+const DIRECTION_DEG: Record<string, number> = {
+    Right: 0, Down: 90, Left: 180, Up: 270,
+};
+
+function setHeading(object: Object3DProgram, direction: string): void {
+    const deg = DIRECTION_DEG[direction] ?? 0;
+    object.transforms.rd.y = deg;
+    object.transforms.rr.y = deg * Math.PI / 180;
+}
+
+async function fetchPositions(endpoint: string): Promise<any[]> {
+    const response = await fetch(agent_server_uri + endpoint);
+    if (!response.ok) return [];
+    const result = await response.json();
+    return result.positions ?? [];
+}
 
 // Define the data object to send to the server
 const initData = {
@@ -62,51 +90,61 @@ export async function getAgents(
     name: string,
 ) {
     try {
-        // Send a GET request to the agent server to retrieve the agent positions
-        let response = await fetch(agent_server_uri + "getAgents");
+        const positions = await fetchPositions("getAgents");
+        const incoming = new Set<string>(positions.map((a: any) => String(a.id)));
 
-        // Check if the response was successful
-        if (response.ok) {
-            // Parse the response as JSON
-            let result = await response.json();
-
-            // Log the agent positions
-            //console.log("getAgents positions: ", result.positions)
-
-            // Check if the agents array is empty
-            if (agents.length == 0) {
-                // Create new agents and add them to the agents array
-                for (const agent of result.positions) {
-                    const newAgent = scene.duplicateObject(name + agent.id, name, randomColor());
-                    newAgent.id = agent.id;
-                    newAgent.setPosition(agent.x, agent.y, agent.z);
-                    // Store the initial position
-                    newAgent['oldPosArray'] = newAgent.posArray;
-                    agents.push(newAgent);
-                }
-                // Log the agents array
-                //console.log("Agents:", agents);
-
-            } else {
-                // Update the positions of existing agents
-                for (const agent of result.positions) {
-                    const current_agent = agents.find((object3d) => object3d.id == agent.id);
-
-                    // Check if the agent exists in the agents array
-                    if(current_agent != undefined){
-                        // Update the agent's position
-                        current_agent.oldPosArray = current_agent.posArray;
-                        current_agent.setPosition(agent.x, agent.y, agent.z);
-                    }
-
-                    //console.log("OLD: ", current_agent.oldPosArray,
-                    //            " NEW: ", current_agent.posArray);
-                }
+        // Remove the cars that the server no longer sends
+        for (let i = agents.length - 1; i >= 0; i--) {
+            if (!incoming.has(agents[i].id)) {
+                scene.removeObject(name + agents[i].id);
+                agents.splice(i, 1);
             }
         }
 
+        // Create the new ids and update the existing ones
+        for (const a of positions) {
+            const id = String(a.id);
+            let car = agents.find((o) => o.id == id);
+
+            if (car == undefined) {
+                car = scene.duplicateObject(name + id, name, randomColor());
+                car.id = id;
+                car.setPosition(a.x, GROUND_Y, a.z);
+                car.oldPosArray = car.posArray;     // new car: no interpolation
+                agents.push(car);
+            } else {
+                car.oldPosArray = car.posArray;
+                car.setPosition(a.x, GROUND_Y, a.z);
+            }
+            setHeading(car, a.direction);
+        }
     } catch (error) {
-        // Log any errors that occur during the request
+        console.log(error);
+    }
+}
+
+/*
+ * Retrieves the traffic lights: green if state is true, red if false.
+ */
+export async function getTrafficLights(
+    scene: Scene,
+    name: string,
+) {
+    try {
+        const positions = await fetchPositions("getTrafficLights");
+        for (const p of positions) {
+            const id = String(p.id);
+            let light = trafficLights.find((o) => o.id == id);
+
+            if (light == undefined) {
+                light = scene.duplicateObject(name + id, name);
+                light.id = id;
+                light.setPosition(p.x, GROUND_Y, p.z);
+                trafficLights.push(light);
+            }
+            light.color = p.state ? GREEN : RED;
+        }
+    } catch (error) {
         console.log(error);
     }
 }
@@ -149,22 +187,24 @@ export async function getObstacles(
  */
 export async function update(
     scene: Scene,
-    name: string,
+    carName: string,
+    lightName: string,
 ) {
     try {
-        // Send a request to the agent server to update the agent positions
         let response = await fetch(agent_server_uri + "update");
 
-        // Check if the response was successful
         if (response.ok) {
-            // Retrieve the updated agent positions
-            await getAgents(scene, name);
-            // Log a message indicating that the agents have been updated
-            //console.log("Updated agents");
+            const result = await response.json();
+            stats.currentStep = result.currentStep;
+            stats.activeCars = result.activeCars;
+            stats.arrived = result.arrived;
+            stats.running = result.running;
+
+            await getAgents(scene, carName);
+            await getTrafficLights(scene, lightName);
         }
 
     } catch (error) {
-        // Log any errors that occur during the request
         console.log(error);
     }
 }
