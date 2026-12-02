@@ -2,11 +2,11 @@
  * Traffic simulation: cars and traffic lights from the Python server
  * (TrafficBackend/city_server.py), with interpolated movement.
  *
- * Requires running the server from the TC2008B repo:
- * TC2008B/BaseProject/Backend/agents_server.py
+ * Basado en random_agents.ts (BaseProject) y en
+ * 15_API_Connection/02_lit_objects.ts (TC2008B, rama phong).
  *
- * Gilberto Echeverria
- * 2026-09-04
+ * Pasos 1-4: archivos, luces, modelos OBJ y mapa estatico.
+ * Pasos 5-8: autos dinamicos, semaforos, interpolacion y GUI.
  */
 
 
@@ -16,37 +16,43 @@ import * as twgl from 'twgl-base.js';
 import GUI from 'lil-gui';
 import { M4, V3, type Mat4, type Vec3 } from '../libs/3d-lib';
 import { Scene } from '../libs/scene_multi_shader.js';
-import { randomColor } from '../libs/color.ts';
+import { type Color } from '../libs/color.ts';
 import { Object3DProgram } from '../libs/object3d_multi_shader.ts';
 import { Camera3D } from '../libs/camera3d.ts';
-import { Light3D } from '../libs/light3d.ts';   // TEMP: teammate's step 2
-import { cubeFaceColors } from '../libs/shapes.ts';
+import { Light3D } from '../libs/light3d.ts';                       // Paso 2
+import { ObjLoader, type ObjArrays } from '../libs/obj_loader.js';  // Paso 3
 
 // Functions and arrays for the communication with the API
-import { agents, obstacles, trafficLights, stats, initAgentsModel,
-         update, getAgents, getObstacles,
-         getTrafficLights } from '../libs/api_connection.js';
+import { agents, obstacles, roads, destinations, trafficLights, stats,
+         initAgentsModel, update, getAgents, getObstacles,
+         getRoads, getDestinations, getTrafficLights } from '../libs/api_connection.js';
 
-// Define the shader code, using GLSL 3.00
+// Shaders Phong del repo (se quedan como estan)
 import vsColorGLSL from '../assets/shaders/vs_color.glsl?raw';
 import fsColorGLSL from '../assets/shaders/fs_color.glsl?raw';
 
-class APIConnectionScene extends Scene {
+// Paso 3: modelos OBJ
+import mcqueenObj from '../assets/models/LightingMcqueen.obj?raw';
+import mcqueenMtl from '../assets/models/LightingMcqueen.mtl?raw';
+import luigiObj from '../assets/models/Luigi.obj?raw';
+import luigiMtl from '../assets/models/Luigi.mtl?raw';
+import stoplightObj from '../assets/models/stoplight_1.obj?raw';
+import stoplightMtl from '../assets/models/stoplight_1.mtl?raw';
+import cubeObj from '../assets/models/cube_normals.obj?raw';
 
-    // Variable for the scene settings
+// Nombres de los modelos de auto. Cada auto nuevo toma uno al azar.
+const CAR_MODELS = ['mcqueen', 'luigi'];
+
+
+class TrafficScene extends Scene {
+
     settings = {
-        // Speed in degrees
-        rotationSpeed: {
-            x: 10,
-            y: 10,
-            z: 10,
-        },
         updateDelay: 1000,
     };
 
-    // Duration of the animation in milliseconds
     camera: Camera3D;
-    object: Object3DProgram;
+    // Paso 2. No se llama 'lights' porque Scene ya tiene un campo con ese nombre
+    sun: Light3D;
     elapsed: number = 0;
     updating: boolean = false;    // avoids overlapping requests
 
@@ -55,56 +61,127 @@ class APIConnectionScene extends Scene {
             color: {vs: vsColorGLSL, fs: fsColorGLSL},
         });
 
-        // Configure the camera for this scene
+        // El mapa mide 36 x 35 celdas: la camara mira a su centro
         this.camera = new Camera3D(
             0,              // ID
-            45,             // Distance to target
+            35,             // Distancia al centro
             0,              // Azimut
-            1.1,            // Elevation
+            0.9,            // Elevacion
             [0, 0, 10],
-            [18, 0, 17]);   // Target: center of the 36 x 35 map
-        // Make the camera respond to keyboard events
+            [18, 0, 17]);   // Centro del mapa
         this.camera.setupControls();
 
-        // Create a base cube object to be replicated in the scene
-        this.object = this.addObject('cube', 'color', cubeFaceColors(0.5), randomColor());
-
-        // TEMP (teammate's step 3): placeholder cubes for the car and the
-        // traffic light. Replace with the OBJ models, keeping these names.
-        this.addObject('car', 'color', cubeFaceColors(0.3), randomColor());
-        const trafficLightBase = this.addObject('trafficLight', 'color', cubeFaceColors(0.3), randomColor()); 
-        trafficLightBase.transforms.s = { x: 0.5, y: 4, z: 0.5 };   // tall pillar, easy to see 
-
-        // TEMP (teammate's step 2): light above the map
-        this.addLight('main', new Light3D(
+        // Paso 2: una luz arriba del mapa (igual que 02_lit_objects.ts)
+        this.sun = new Light3D(
             0,                      // ID
-            [18, 40, 17],           // Position
-            [0.4, 0.4, 0.4, 1.0],   // Ambient
-            [1.0, 1.0, 1.0, 1.0],   // Diffuse
-            [1.0, 1.0, 1.0, 1.0],   // Specular
-        ));
+            [18, 30, 25],           // Posicion
+            [0.3, 0.3, 0.3, 1.0],   // Ambiente
+            [1.0, 1.0, 1.0, 1.0],   // Difusa
+            [1.0, 1.0, 1.0, 1.0],   // Especular
+        );
+
+        // Paso 3: un objeto base por tipo. Los demas se copian de estos.
+        // Autos: se acomodan solos (ver loadCar). 'nose' es hacia donde
+        // apunta el frente del modelo en su archivo OBJ.
+        this.loadCar('mcqueen', mcqueenObj, mcqueenMtl, [0.85, 0.05, 0.05, 1.0], '+z');
+        this.loadCar('luigi', luigiObj, luigiMtl, [0.95, 0.8, 0.1, 1.0], '+z');
+        // El semaforo se pinta de verde o rojo segun su estado
+        this.loadModel('trafficLight', stoplightObj, stoplightMtl, 0.4);
+        this.loadModel('building', cubeObj, '', 0.45, [0.55, 0.6, 0.7, 1.0]);
+        this.loadModel('road', cubeObj, '', 0.5, [0.25, 0.25, 0.25, 1.0]);
+        this.loadModel('destination', cubeObj, '', 0.4, [0.1, 0.8, 0.3, 1.0]);
+
+        // La calle y el destino son losetas planas (escala en Y pequena)
+        this.getObject('road').transforms.s.y = 0.05;
+        this.getObject('destination').transforms.s.y = 0.1;
+    }
+
+    /*
+     * Paso 3: lee un OBJ (y su MTL, si hay) y crea el objeto base 'name'.
+     * El shader Phong usa un solo color por objeto: si no se da 'color'
+     * se toma el Kd del primer material del MTL.
+     */
+    loadModel(name: string, objString: string, mtlString: string,
+              scale: number, color?: Color): void {
+        const loader = new ObjLoader();
+        if (mtlString != '') {
+            loader.loadMtl(mtlString);
+        }
+        const objArrays: ObjArrays = loader.loadObj(objString);
+
+        if (color === undefined) {
+            const kd = objArrays.a_color.data.slice(0, 3);
+            color = [kd[0], kd[1], kd[2], 1.0];
+        }
+
+        const object = this.addObject(name, 'color', objArrays, color);
+        object.transforms.s = {x: scale, y: scale, z: scale};
+    }
+
+    /*
+     * Paso 3: carga un modelo de auto y lo deja listo para el mapa:
+     *  - Lo gira para que su frente ('nose') quede hacia +X, que es la
+     *    direccion "Right" (0 grados) de setHeading en api_connection.ts.
+     *  - Lo centra en X y Z, y lo apoya en el suelo (Y minima = 0).
+     *  - Lo escala para que su lado mas largo mida 0.9 (cabe en una celda).
+     */
+    loadCar(name: string, objString: string, mtlString: string,
+            color: Color, nose: '+x' | '-x' | '+z' | '-z'): void {
+        const loader = new ObjLoader();
+        loader.loadMtl(mtlString);
+        const objArrays: ObjArrays = loader.loadObj(objString);
+        const pos = objArrays.a_position.data;
+        const nor = objArrays.a_normal.data;
+
+        // Girar en Y para que el frente quede hacia +X
+        for (const data of [pos, nor]) {
+            for (let i = 0; i < data.length; i += 3) {
+                const x = data[i];
+                const z = data[i + 2];
+                if (nose == '+z') { data[i] = z;  data[i + 2] = -x; }
+                if (nose == '-z') { data[i] = -z; data[i + 2] = x; }
+                if (nose == '-x') { data[i] = -x; data[i + 2] = -z; }
+            }
+        }
+
+        // Caja que encierra al modelo
+        const min = [Infinity, Infinity, Infinity];
+        const max = [-Infinity, -Infinity, -Infinity];
+        for (let i = 0; i < pos.length; i += 3) {
+            for (let k = 0; k < 3; k++) {
+                min[k] = Math.min(min[k], pos[i + k]);
+                max[k] = Math.max(max[k], pos[i + k]);
+            }
+        }
+        const size = Math.max(max[0] - min[0], max[2] - min[2]);
+        const s = 0.9 / size;
+        const cx = (min[0] + max[0]) / 2;
+        const cz = (min[2] + max[2]) / 2;
+
+        // Centrar, apoyar en el suelo y escalar
+        for (let i = 0; i < pos.length; i += 3) {
+            pos[i]     = (pos[i]     - cx)     * s;
+            pos[i + 1] = (pos[i + 1] - min[1]) * s;
+            pos[i + 2] = (pos[i + 2] - cz)     * s;
+        }
+
+        this.addObject(name, 'color', objArrays, color);
     }
 
     prepareObject(
-        name: string,
         object: Object3DProgram,
         viewProjectionMatrix: Mat4,
         position: Vec3 = object.posArray,
     ): void {
-        // Get the WebGL context and program info
-
-        // Prepare the vector for translation and scale
         const v3_tra: Vec3 = position;
         const v3_sca: Vec3 = object.scaArray;
 
-        // Create the individual transform matrices
         const scaMat: Mat4 = M4.scale(v3_sca);
         const rotXMat: Mat4 = M4.rotationX(object.transforms.rr.x);
         const rotYMat: Mat4 = M4.rotationY(object.transforms.rr.y);
         const rotZMat: Mat4 = M4.rotationZ(object.transforms.rr.z);
         const traMat: Mat4 = M4.translation(v3_tra);
 
-        // Create the composite matrix with all transformations
         let transforms: Mat4 = M4.identity();
         transforms = M4.multiply(scaMat, transforms);
         transforms = M4.multiply(rotXMat, transforms);
@@ -112,11 +189,7 @@ class APIConnectionScene extends Scene {
         transforms = M4.multiply(rotZMat, transforms);
         transforms = M4.multiply(traMat, transforms);
 
-        // Apply the projection to the final matrix for the
-        // World-View-Projection
         const wvpMat: Mat4 = M4.multiply(viewProjectionMatrix, transforms);
-
-        // The matrix to be used for normal transformations
         const normalMat = M4.transpose(M4.inverse(transforms));
 
         let uniforms = {
@@ -126,49 +199,52 @@ class APIConnectionScene extends Scene {
             u_ambientColor: object.color,
             u_diffuseColor: object.color,
             u_specularColor: object.color,
-            u_shininess: object.shininess,
+            // Las copias de duplicateObject no traen shininess
+            u_shininess: object.shininess ?? 30,
         }
 
-        this.drawObject(name, uniforms);
+        // Cada objeto se dibuja con su propia geometria (la de su objeto base).
+        // Asi en la misma lista puede haber autos de modelos distintos.
+        const { gl } = this;
+        gl.useProgram(object.programInfo.program);
+        twgl.setUniforms(object.programInfo, uniforms);
+        gl.bindVertexArray(object.vao);
+        twgl.drawBufferInfo(gl, object.bufferInfo);
     }
 
-    // Function to do the actual display of the scene
     async render(deltaTime: number): Promise<number> {
         const { gl } = this;
 
-        // Clear the canvas
-        gl.clearColor(0, 0, 0, 1);
+        // Cielo azul claro en lugar de negro
+        gl.clearColor(0.6, 0.8, 1.0, 1);
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-        // Tell webgl to cull faces
         gl.enable(gl.CULL_FACE);
         gl.enable(gl.DEPTH_TEST);
 
-        // Scene uniforms
-        const light = this.getLight('main');   // TEMP: teammate's step 2
+        // Paso 2: mandar la luz a los shaders (sin esto todo se ve negro)
         const globalUniforms = {
             u_viewWorldPosition: this.camera.posArray,
-            // TEMP: teammate's step 2
-            u_lightWorldPosition: light.posArray,
-            u_ambientLight: light.ambient,
-            u_diffuseLight: light.diffuse,
-            u_specularLight: light.specular,
+            u_lightWorldPosition: this.sun.posArray,
+            u_ambientLight: this.sun.ambient,
+            u_diffuseLight: this.sun.diffuse,
+            u_specularLight: this.sun.specular,
         }
-        // Set the global uniforms for all the programs used
         for (const [_name, program] of this.programs) {
             gl.useProgram(program.program);
             twgl.setUniforms(program, globalUniforms);
         }
 
-        // Check for camera keys and update the camera position
         this.camera.checkKeys();
         const viewProjectionMatrix = this.camera.setupViewProjection(gl);
 
-        this.renderObstacles(viewProjectionMatrix);
-
-        for (const o of trafficLights) {
-            this.prepareObject('trafficLight', o, viewProjectionMatrix);
-        }
+        // Paso 4: mapa estatico
+        this.renderList(roads, viewProjectionMatrix);
+        this.renderList(obstacles, viewProjectionMatrix);
+        this.renderList(destinations, viewProjectionMatrix);
+        // Paso 6: semaforos
+        this.renderList(trafficLights, viewProjectionMatrix);
+        // Paso 7: autos con interpolacion
         this.renderAgents(viewProjectionMatrix);
 
         // Time since the last update, used for the interpolation
@@ -178,7 +254,7 @@ class APIConnectionScene extends Scene {
         if (stats.running && !this.updating
             && this.elapsed >= this.settings.updateDelay) {
             this.updating = true;
-            await update(this, 'car', 'trafficLight');
+            await update(this, CAR_MODELS, 'trafficLight');
             this.updating = false;
             this.elapsed = 0;
         }
@@ -186,13 +262,11 @@ class APIConnectionScene extends Scene {
         return 0;
     }
 
-    renderObstacles(
-        viewProjectionMatrix: Mat4,
-    ): void {
-        for (const object of obstacles) {
-                this.prepareObject('cube', object, viewProjectionMatrix);
+    // Dibuja todos los objetos de una lista
+    renderList(list: Object3DProgram[], viewProjectionMatrix: Mat4): void {
+        for (const object of list) {
+            this.prepareObject(object, viewProjectionMatrix);
         }
-
     }
 
     renderAgents(
@@ -211,11 +285,10 @@ class APIConnectionScene extends Scene {
                 a[1] + (b[1] - a[1]) * t,
                 a[2] + (b[2] - a[2]) * t,
             );
-            this.prepareObject('car', car, viewProjectionMatrix, pos);
+            this.prepareObject(car, viewProjectionMatrix, pos);
         }
     }
 
-    // Setup UI controls
     setupUI() {
         const gui = new GUI();
 
@@ -226,12 +299,55 @@ class APIConnectionScene extends Scene {
         statsFolder.add(stats, 'currentStep').name('step').listen().disable();
         statsFolder.add(stats, 'activeCars').name('active cars').listen().disable();
         statsFolder.add(stats, 'arrived').name('arrived').listen().disable();
+
+        // Camara desde la GUI, ademas de las teclas. Con listen() los
+        // sliders se mueven solos cuando usas las teclas.
+        const cam = this.camera;
+        const camFolder = gui.addFolder('Camera:');
+        camFolder.add(cam, 'azimuth', -Math.PI, Math.PI).name('giro').decimals(2).listen();
+        camFolder.add(cam, 'elevation', cam.minElevation, cam.maxElevation)
+            .name('altura').decimals(2).listen();
+        camFolder.add(cam, 'distance', 5, 80).name('zoom').decimals(1).listen();
+        camFolder.add(cam.target, 'x', 0, 36).name('centro x').decimals(1).listen();
+        camFolder.add(cam.target, 'z', 0, 35).name('centro z').decimals(1).listen();
+        camFolder.add({ reset: () => {
+            cam.azimuth = 0;
+            cam.elevation = 0.9;
+            cam.distance = 35;
+            cam.target.x = 18;
+            cam.target.z = 17;
+            cam.panOffset = [0, 0, 0];
+        } }, 'reset').name('vista inicial');
+
+        // Paso 2: mover la luz desde la GUI
+        const lightFolder = gui.addFolder('Light:');
+        lightFolder.add(this.sun.position, 'x', -10, 50).decimals(1);
+        lightFolder.add(this.sun.position, 'y', 0, 60).decimals(1);
+        lightFolder.add(this.sun.position, 'z', -10, 50).decimals(1);
+        lightFolder.addColor(this.sun, 'ambient');
+        lightFolder.addColor(this.sun, 'diffuse');
+        lightFolder.close();
     }
 }
 
 /*
- * Main function to initialize the WebGL context, create the scene, and set up the UI.
+ * Paso 4: ajusta los edificios despues de pedirlos al servidor.
+ * El cubo mide 2 de lado, asi que con escala y = h y posicion y = h
+ * queda apoyado en el suelo con altura 2h. Cada edificio tiene una
+ * altura distinta para que la ciudad no se vea plana.
  */
+function placeBuildings(): void {
+    for (const building of obstacles) {
+        const h = 0.4 + Math.random() * 0.8;
+        building.transforms.s = {x: 0.45, y: h, z: 0.45};
+        building.transforms.t.y = h;
+        building.shininess = 30;
+        // getObstacles les da un color al azar: mejor un gris con variacion
+        const g = 0.45 + Math.random() * 0.3;
+        building.color = [g, g, g + 0.1, 1.0];
+    }
+}
+
 async function main(): Promise<number> {
     const canvas = document.querySelector('canvas');
     if (!canvas) {
@@ -243,14 +359,17 @@ async function main(): Promise<number> {
         throw new Error('WebGL2 is not supported by this browser');
     }
 
-    const scene = new APIConnectionScene(gl);
+    const scene = new TrafficScene(gl);
 
-    // Initialize the agents model
     await initAgentsModel();
 
-    // Get the agents and obstacles
-    await getAgents(scene, 'car');
-    await getObstacles(scene, 'cube');
+    // Paso 4: el mapa se pide una sola vez al iniciar
+    await getObstacles(scene, 'building');
+    await getRoads(scene, 'road');
+    await getDestinations(scene, 'destination');
+    placeBuildings();
+
+    await getAgents(scene, CAR_MODELS);
     await getTrafficLights(scene, 'trafficLight');
 
     scene.setupUI();

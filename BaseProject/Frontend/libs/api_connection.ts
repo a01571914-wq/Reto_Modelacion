@@ -19,6 +19,9 @@ const agent_server_uri = "http://localhost:8585/";
 export const agents: Object3DProgram[] = [];
 export const obstacles: Object3DProgram[] = [];
 export const trafficLights: Object3DProgram[] = [];
+// Paso 4: calles y destinos
+export const roads: Object3DProgram[] = [];
+export const destinations: Object3DProgram[] = [];
 
 // Data from /update, shown in the GUI
 export const stats = { currentStep: 0, activeCars: 0, arrived: 0, running: true };
@@ -87,7 +90,7 @@ export async function initAgentsModel() {
  */
 export async function getAgents(
     scene: Scene,
-    name: string,
+    name: string | string[],   // Uno o varios modelos de auto
 ) {
     try {
         const positions = await fetchPositions("getAgents");
@@ -96,7 +99,7 @@ export async function getAgents(
         // Remove the cars that the server no longer sends
         for (let i = agents.length - 1; i >= 0; i--) {
             if (!incoming.has(agents[i].id)) {
-                scene.removeObject(name + agents[i].id);
+                scene.removeObject('car' + agents[i].id);
                 agents.splice(i, 1);
             }
         }
@@ -107,7 +110,13 @@ export async function getAgents(
             let car = agents.find((o) => o.id == id);
 
             if (car == undefined) {
-                car = scene.duplicateObject(name + id, name, randomColor());
+                // Si hay varios modelos, se escoge uno al azar.
+                // Sin color: la copia usa el color de su modelo base.
+                // Siempre se guarda como 'car' + id para poder borrarlo.
+                const model = Array.isArray(name)
+                    ? name[Math.floor(Math.random() * name.length)]
+                    : name;
+                car = scene.duplicateObject('car' + id, model);
                 car.id = id;
                 car.setPosition(a.x, GROUND_Y, a.z);
                 car.oldPosArray = car.posArray;     // new car: no interpolation
@@ -121,6 +130,39 @@ export async function getAgents(
     } catch (error) {
         console.log(error);
     }
+}
+
+/*
+ * Paso 4: pide una lista de objetos fijos (calles o destinos) y crea
+ * una copia del objeto base 'name' en cada posicion, a la altura y.
+ */
+async function getStaticObjects(
+    scene: Scene,
+    endpoint: string,
+    name: string,
+    list: Object3DProgram[],
+    y: number,
+) {
+    try {
+        const positions = await fetchPositions(endpoint);
+        for (const p of positions) {
+            const object = scene.duplicateObject(name + p.id, name);
+            object.id = String(p.id);
+            object.setPosition(p.x, y, p.z);
+            list.push(object);
+        }
+    } catch (error) {
+        console.log(error);
+    }
+}
+
+// La calle queda justo debajo del suelo (su cara de arriba en y = 0)
+export async function getRoads(scene: Scene, name: string) {
+    await getStaticObjects(scene, "getRoads", name, roads, -0.05);
+}
+
+export async function getDestinations(scene: Scene, name: string) {
+    await getStaticObjects(scene, "getDestinations", name, destinations, 0);
 }
 
 /*
@@ -187,7 +229,7 @@ export async function getObstacles(
  */
 export async function update(
     scene: Scene,
-    carName: string,
+    carName: string | string[],
     lightName: string,
 ) {
     try {
