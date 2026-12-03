@@ -16,7 +16,6 @@
 import * as twgl from 'twgl-base.js';
 import GUI from 'lil-gui';
 import { M4, V3, type Mat4, type Vec3 } from '../libs/3d-lib';
-import { exportHeatmapPNG, resetHeatmap } from '../libs/heatmap.ts';
 import { Scene } from '../libs/scene_multi_shader.js';
 import { type Color } from '../libs/color.ts';
 import { Object3DProgram, GeometryTemplate } from '../libs/object3d_multi_shader.ts';
@@ -795,7 +794,6 @@ class TrafficScene extends Scene {
             .onFinishChange(() => sendConfig());
         simFolder.add({ reset: async () => {
             await resetSimulation(this, CAR_MODELS, 'trafficLight');
-            resetHeatmap();
             this.elapsed = 0;
         } }, 'reset').name('Reiniciar simulación');
         simFolder.add(stats, 'currentStep').name('step').listen().disable();
@@ -836,18 +834,8 @@ class TrafficScene extends Scene {
 
         // Dia y noche: hora, ciclo automatico y atajos
         this.sky.setupUI(gui);
-
-        // Heatmaps: generate the images and the CSV files
-        const heatFolder = gui.addFolder('Heatmap:');
-        const cells = (list: Object3DProgram[]): [number, number][] =>
-            list.map((o) => [o.posArray[0], o.posArray[2]]);
-        heatFolder.add({ png: () => exportHeatmapPNG({
-            buildings: cells(obstacles),
-            roads: cells(roads),
-            destinations: cells(destinations),
-        }) }, 'png').name('generar mapas (PNG)');
-        heatFolder.add({ reset: () => resetHeatmap() }, 'reset').name('reiniciar conteo');
     }
+
 }
 
 

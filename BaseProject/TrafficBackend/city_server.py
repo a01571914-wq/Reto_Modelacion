@@ -3,6 +3,8 @@
 # Octavio Navarro. 2024
 
 import os
+import json
+import requests
 from flask import Flask, request, jsonify
 from flask_cors import CORS, cross_origin
 from traffic_base.agent import *
@@ -17,6 +19,15 @@ width = 28
 height = 28
 cityModel = None
 currentStep = 0
+
+# API del concurso: validacion de intentos.
+# Dentro de Docker, 'localhost' es el propio contenedor. Si el API corre en tu
+# compu, define CONTEST_API_URL=http://host.docker.internal:5000/api/
+CONTEST_URL = os.environ.get("CONTEST_API_URL", "http://localhost:5000/api/")
+CONTEST_ENDPOINT = "validate_attempt"
+CONTEST_YEAR = 2024
+CONTEST_CLASSROOM = 301
+CONTEST_TEAM = "Equipo 1"
 
 # This application will be used to interact with WebGL
 app = Flask("Traffic example")
@@ -188,6 +199,47 @@ def getDestinations():
     except Exception as e:
         print(e)
         return jsonify({"message": "Error with destinations"}), 500
+
+
+def send_attempt():
+    """Manda al API del concurso los resultados de la simulacion actual."""
+    data = {
+        "year": CONTEST_YEAR,
+        "classroom": CONTEST_CLASSROOM,
+        "name": CONTEST_TEAM,
+        "current_cars": len(cityModel.agents_by_type.get(Car, [])),
+        "total_arrived": cityModel.arrived,
+        "total_spawned": cityModel.spawned,
+    }
+    headers = {"Content-Type": "application/json"}
+
+    # Si el API no esta disponible no debe tumbar la simulacion
+    try:
+        response = requests.post(CONTEST_URL + CONTEST_ENDPOINT,
+                                 data=json.dumps(data), headers=headers, timeout=5)
+    except requests.RequestException as e:
+        print("Request failed:", e)
+        return {"sent": data, "ok": False, "error": str(e)}
+
+    print("Request " + ("successful" if response.status_code == 200 else "failed"),
+          "Status code:", response.status_code)
+    try:
+        body = response.json()
+    except ValueError:
+        body = response.text
+    print("Response:", body)
+    return {"sent": data, "ok": response.status_code == 200,
+            "status": response.status_code, "response": body}
+
+
+# Para probar la conexion con el API del concurso desde el navegador:
+# http://localhost:8585/sendAttempt
+@app.route("/sendAttempt", methods=["GET"])
+@cross_origin()
+def sendAttempt():
+    if cityModel is None:
+        return jsonify({"message": "Primero inicia el modelo (/init)."}), 400
+    return jsonify(send_attempt())
 
 
 # This route will be used to update the model

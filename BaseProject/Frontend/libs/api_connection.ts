@@ -11,7 +11,6 @@
 import { randomColor, type Color } from '../libs/color.ts';
 import { Object3DProgram } from './object3d_multi_shader';
 import { Scene } from '../libs/scene_multi_shader.js';
-import { recordStep } from './heatmap';
 
 // Define the agent server URI
 const agent_server_uri = "http://localhost:8585/";
@@ -114,7 +113,6 @@ export async function getAgents(
 ) {
     try {
         const positions = await fetchPositions("getAgents");
-        recordStep(positions);   // heatmaps: count visits and transitions
         const incoming = new Set<string>(positions.map((a: any) => String(a.id)));
 
         // Remove the cars that the server no longer sends
