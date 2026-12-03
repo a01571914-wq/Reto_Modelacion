@@ -70,6 +70,7 @@ class CityModel(Model):
 
         self.graph = self.build_graph()
         self.arrived = 0
+        self.spawned = 0        # total de coches que han aparecido
         self.corners = [(0, 0), (self.width - 1, 0),
                         (0, self.height - 1), (self.width - 1, self.height - 1)]
         self.running = True
@@ -156,6 +157,7 @@ class CityModel(Model):
         self.random.shuffle(free)
         for pos in free[:self.cars_per_spawn]:
             Car(self, self.grid[pos], self.random.choice(self.destinations))
+            self.spawned += 1
         # Si las 4 esquinas estan ocupadas la ciudad se lleno: se detiene
         if len(free) == 0:
             self.running = False
