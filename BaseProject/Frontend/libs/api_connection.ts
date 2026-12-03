@@ -177,6 +177,8 @@ async function getStaticObjects(
             const object = scene.duplicateObject(name + p.id, name);
             object.id = String(p.id);
             object.setPosition(p.x, y, p.z);
+            // Las calles traen direccion: la loseta se gira a lo largo de ella
+            if (p.direction) setHeading(object, p.direction);
             list.push(object);
         }
     } catch (error) {
@@ -184,9 +186,9 @@ async function getStaticObjects(
     }
 }
 
-// La calle queda justo debajo del suelo (su cara de arriba en y = 0)
+// La loseta ya trae su cara de arriba en y = 0 (ver loadTile)
 export async function getRoads(scene: Scene, name: string) {
-    await getStaticObjects(scene, "getRoads", name, roads, -0.05);
+    await getStaticObjects(scene, "getRoads", name, roads, 0);
 }
 
 export async function getDestinations(scene: Scene, name: string) {
@@ -224,7 +226,7 @@ export async function getTrafficLights(
  */
 export async function getObstacles(
     scene: Scene,
-    name: string,
+    name: string | string[],   // Uno o varios modelos (p. ej. las 20 casas)
 ) {
     try {
         // Send a GET request to the agent server to retrieve the obstacle positions
@@ -237,7 +239,11 @@ export async function getObstacles(
 
             // Create new obstacles and add them to the obstacles array
             for (const obstacle of result.positions) {
-                const newObstacle = scene.duplicateObject(name + obstacle.id, name, randomColor());
+                // Si hay varios modelos, se escoge uno al azar
+                const model = Array.isArray(name)
+                    ? name[Math.floor(Math.random() * name.length)]
+                    : name;
+                const newObstacle = scene.duplicateObject('building' + obstacle.id, model, randomColor());
                 newObstacle.id = obstacle.id;
                 newObstacle.setPosition(obstacle.x, obstacle.y, obstacle.z);
                 obstacles.push(newObstacle);

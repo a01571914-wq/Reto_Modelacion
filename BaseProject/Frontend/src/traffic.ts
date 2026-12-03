@@ -64,9 +64,28 @@ import stoplightMtl from '../assets/models/stoplight_1.mtl?raw';
 import cubeObj from '../assets/models/cube_normals.obj?raw';
 import cozyConeObj from '../assets/models/cozycone9_sketchfab.obj?raw';
 import cozyConeMtl from '../assets/models/cozycone9_sketchfab.mtl?raw';
+import roadObj from '../assets/models/road.obj?raw';
+// Skyline: varios edificios en un solo OBJ (ver loadSkyline)
+import skylineObj from '../assets/models/BACKGROUND_CITY_SKYLINE.obj?raw';
 
 // Nombres de los modelos de auto. Cada auto nuevo toma uno al azar.
 const CAR_MODELS = ['mcqueen', 'luigi', 'filmore', 'francesco', 'guido', 'mater', 'ramone', 'model', 'sheriff', 'dochudson', 'sally', 'flo'];
+
+// Edificios: se llenan en loadSkyline ('skyline0', 'skyline1', ...).
+// Cada edificio del mapa toma uno al azar.
+const BUILDING_MODELS: string[] = [];
+
+// Colores de fachada (el OBJ usa texturas que no vienen incluidas, y el
+// shader Phong solo usa un color por objeto)
+const BUILDING_COLORS: Color[] = [
+    [0.55, 0.65, 0.78, 1.0],   // vidrio azul
+    [0.45, 0.52, 0.60, 1.0],   // vidrio oscuro
+    [0.72, 0.72, 0.74, 1.0],   // concreto claro
+    [0.55, 0.55, 0.58, 1.0],   // concreto
+    [0.78, 0.70, 0.58, 1.0],   // arenisca
+    [0.62, 0.48, 0.40, 1.0],   // ladrillo
+    [0.60, 0.70, 0.68, 1.0],   // vidrio verdoso
+];
 
 
 class TrafficScene extends Scene {
@@ -124,8 +143,6 @@ class TrafficScene extends Scene {
         this.loadCar('ramone', ramoneObj, ramoneMtl, [0.6, 0.2, 0.7, 1.0], '+z');
         // Chick Hicks: su frente esta hacia +X en el OBJ, no hacia +Z
         this.loadCar('model', modelObj, modelMtl, [0.5, 0.5, 0.5, 1.0], '+x');
-        // Estos 4 no los he podido revisar: si alguno va de lado o de
-        // reversa, cambia su ultimo parametro ('+x', '-x', '+z' o '-z').
         this.loadCar('sheriff', sheriffObj, sheriffMtl, [0.1, 0.1, 0.1, 1.0], '+z');
         this.loadCar('dochudson', docHudsonObj, docHudsonMtl, [0.1, 0.15, 0.4, 1.0], '+z');
         this.loadCar('sally', sallyObj, sallyMtl, [0.3, 0.6, 0.85, 1.0], '+z');
@@ -134,12 +151,85 @@ class TrafficScene extends Scene {
         // El semaforo se pinta de verde o rojo segun su estado
         this.loadModel('trafficLight', stoplightObj, stoplightMtl, 0.4);
         this.loadModel('building', cubeObj, '', 0.45, [0.55, 0.6, 0.7, 1.0]);
-        this.loadModel('road', cubeObj, '', 0.5, [0.25, 0.25, 0.25, 1.0]);
+        // Edificios: los del OBJ del skyline
+        this.loadSkyline(skylineObj, 0.9, 2.5);
+        // Calle: tramo recto de road.obj (largo en Z, banquetas a los lados),
+        // ajustado a una celda y girado segun la direccion (ver loadTile)
+        this.loadTile('road', roadObj, '', [0.3, 0.3, 0.32, 1.0], 0.08);
 
         this.loadCar('destination', cozyConeObj, cozyConeMtl, [0.95, 0.45, 0.1, 1.0], '+x', 0.8);
+    }
 
-        // La calle es una loseta plana (escala en Y pequena)
-        this.getObject('road').transforms.s.y = 0.05;
+    /*
+     * Prepara un OBJ para el ObjLoader:
+     *  - Parte las caras de 4+ vertices en triangulos, porque el ObjLoader
+     *    solo sabe leer triangulos.
+     *  - Si se da 'skipMaterial', quita las caras de ese material.
+     */
+    cleanObj(objString: string, skipMaterial: string = ''): string {
+        let skip = false;
+        const out: string[] = [];
+        for (const line of objString.split('\n')) {
+            const parts = line.trim().split(/\s+/);
+            if (parts[0] == 'usemtl') {
+                skip = skipMaterial != '' && parts[1] == skipMaterial;
+            }
+            if (parts[0] == 'f') {
+                if (skip) continue;
+                const v = parts.slice(1);
+                for (let i = 1; i < v.length - 1; i++) {
+                    out.push(`f ${v[0]} ${v[i]} ${v[i + 1]}`);
+                }
+                continue;
+            }
+            out.push(line);
+        }
+        return out.join('\n');
+    }
+
+    /*
+     * Carga una loseta de calle y la ajusta a una celda de 1 x 1:
+     *  - Se gira para que su eje Z quede en X, la direccion "Right"
+     *    (0 grados). getRoads la gira segun la direccion de la calle.
+     *  - Se estira para cubrir la celda completa (asi las losetas se unen).
+     *  - Su cara de arriba queda en y = 0 y mide 'height' de grueso.
+     */
+    loadTile(name: string, objString: string, mtlString: string,
+             color: Color, height: number = 0.05): void {
+        const loader = new ObjLoader();
+        if (mtlString != '') {
+            loader.loadMtl(mtlString);
+        }
+        const objArrays: ObjArrays = loader.loadObj(this.cleanObj(objString));
+        const pos = objArrays.a_position.data;
+        const nor = objArrays.a_normal.data;
+
+        // Girar: el largo (Z) pasa a X
+        for (const data of [pos, nor]) {
+            for (let i = 0; i < data.length; i += 3) {
+                const x = data[i];
+                data[i] = data[i + 2];
+                data[i + 2] = -x;
+            }
+        }
+
+        const min = [Infinity, Infinity, Infinity];
+        const max = [-Infinity, -Infinity, -Infinity];
+        for (let i = 0; i < pos.length; i += 3) {
+            for (let k = 0; k < 3; k++) {
+                min[k] = Math.min(min[k], pos[i + k]);
+                max[k] = Math.max(max[k], pos[i + k]);
+            }
+        }
+
+        // Centrar en X y Z con tamano 1, y dejar la cara de arriba en y = 0
+        for (let i = 0; i < pos.length; i += 3) {
+            pos[i]     = (pos[i]     - min[0]) / (max[0] - min[0]) - 0.5;
+            pos[i + 1] = ((pos[i + 1] - min[1]) / (max[1] - min[1]) - 1) * height;
+            pos[i + 2] = (pos[i + 2] - min[2]) / (max[2] - min[2]) - 0.5;
+        }
+
+        this.addObject(name, 'color', objArrays, color);
     }
 
     /*
@@ -212,6 +302,105 @@ class TrafficScene extends Scene {
         }
 
         this.addObject(name, 'color', objArrays, color);
+    }
+
+    /*
+     * Carga BACKGROUND_CITY_SKYLINE.obj, que NO es un solo edificio: trae
+     * 19 edificios (objetos 'o BACKGROUND_BUILDING...') regados por la
+     * escena, y 7 luces de azotea ('o RED_FLARE...', 'o Flare').
+     *
+     *  - Cada bloque 'o' cuyo nombre tenga 'BUILDING' es un edificio.
+     *  - Las luces se ignoran: son cuadros planos que solo se ven bien con
+     *    su textura transparente, que no viene incluida.
+     *  - El OBJ se lee UNA sola vez y despues se reparten los triangulos.
+     *  - Cada edificio se centra, se apoya en y = 0 y se escala igual en
+     *    los 3 ejes para que su lado mas largo (en X/Z) mida 'fit' y su
+     *    altura no pase de 'maxHeight' (son rascacielos muy altos).
+     *  - Se crean los objetos base 'skyline0', 'skyline1', ...
+     *    (en BUILDING_MODELS).
+     */
+    loadSkyline(objString: string, fit: number = 0.9, maxHeight: number = 2.5): void {
+        // 1. Triangular y anotar a que bloque 'o' pertenece cada triangulo
+        const lines: string[] = [];
+        const blockOfTri: number[] = [];
+        const isBuilding: boolean[] = [];
+        let block = -1;
+        for (const raw of objString.split('\n')) {
+            const line = raw.trim();
+            const parts = line.split(/\s+/);
+            if (parts[0] == 'o') {
+                block++;
+                isBuilding.push((parts[1] ?? '').toUpperCase().includes('BUILDING'));
+            } else if (parts[0] == 'f') {
+                const v = parts.slice(1);
+                for (let i = 1; i < v.length - 1; i++) {
+                    lines.push(`f ${v[0]} ${v[i]} ${v[i + 1]}`);
+                    blockOfTri.push(Math.max(block, 0));
+                }
+                continue;
+            }
+            lines.push(line);
+        }
+
+        // 2. Leer el OBJ completo una vez
+        const all = new ObjLoader().loadObj(lines.join('\n'));
+        const P = all.a_position.data;
+        const N = all.a_normal.data;
+        if (P.length / 9 != blockOfTri.length) {
+            console.warn('loadSkyline: triangulos no coinciden',
+                         P.length / 9, blockOfTri.length);
+        }
+
+        // 3. Repartir los triangulos por edificio
+        const buildings = new Map<number, { p: number[], n: number[] }>();
+        for (let t = 0; t < blockOfTri.length; t++) {
+            const b = blockOfTri[t];
+            if (!isBuilding[b]) continue;
+            let h = buildings.get(b);
+            if (!h) {
+                h = { p: [], n: [] };
+                buildings.set(b, h);
+            }
+            for (let k = t * 9; k < t * 9 + 9; k++) {
+                h.p.push(P[k]);
+                h.n.push(N[k] ?? 0);
+            }
+        }
+
+        // 4. Normalizar cada edificio y crear su objeto base
+        [...buildings.keys()].sort((a, b) => a - b).forEach((b, idx) => {
+            const { p, n } = buildings.get(b)!;
+            const min = [Infinity, Infinity, Infinity];
+            const max = [-Infinity, -Infinity, -Infinity];
+            for (let i = 0; i < p.length; i += 3) {
+                for (let k = 0; k < 3; k++) {
+                    min[k] = Math.min(min[k], p[i + k]);
+                    max[k] = Math.max(max[k], p[i + k]);
+                }
+            }
+            const s = Math.min(fit / Math.max(max[0] - min[0], max[2] - min[2]),
+                               maxHeight / (max[1] - min[1]));
+            const cx = (min[0] + max[0]) / 2;
+            const cz = (min[2] + max[2]) / 2;
+            for (let i = 0; i < p.length; i += 3) {
+                p[i]     = (p[i]     - cx)     * s;
+                p[i + 1] = (p[i + 1] - min[1]) * s;
+                p[i + 2] = (p[i + 2] - cz)     * s;
+            }
+
+            const count = p.length / 3;
+            const arrays: ObjArrays = {
+                a_position: { numComponents: 3, data: p },
+                a_normal:   { numComponents: 3, data: n },
+                a_color:    { numComponents: 4, data: new Array(count * 4).fill(1) },
+                a_texCoord: { numComponents: 2, data: new Array(count * 2).fill(0) },
+            };
+            const name = 'skyline' + idx;
+            this.addObject(name, 'color', arrays, BUILDING_COLORS[idx % BUILDING_COLORS.length]);
+            BUILDING_MODELS.push(name);
+        });
+
+        console.log(`loadSkyline: ${BUILDING_MODELS.length} edificios cargados`);
     }
 
     prepareObject(
@@ -408,19 +597,23 @@ class TrafficScene extends Scene {
 
 /*
  * Paso 4: ajusta los edificios despues de pedirlos al servidor.
- * El cubo mide 2 de lado, asi que con escala y = h y posicion y = h
- * queda apoyado en el suelo con altura 2h. Cada edificio tiene una
- * altura distinta para que la ciudad no se vea plana.
+ * Cada edificio es uno de los del skyline (ya vienen centrados, apoyados
+ * en y = 0 y del tamano de una celda, ver loadSkyline). Aqui solo se
+ * apoyan en el suelo, se giran 0/90/180/270 grados y se les da un color
+ * de fachada, para que edificios iguales no se vean identicos.
  */
 function placeBuildings(): void {
     for (const building of obstacles) {
-        const h = 0.4 + Math.random() * 0.8;
-        building.transforms.s = {x: 0.45, y: h, z: 0.45};
-        building.transforms.t.y = h;
-        building.shininess = 30;
-        // getObstacles les da un color al azar: mejor un gris con variacion
-        const g = 0.45 + Math.random() * 0.3;
-        building.color = [g, g, g + 0.1, 1.0];
+        building.transforms.s = {x: 1, y: 1, z: 1};
+        building.transforms.t.y = 0;
+        const quarter = Math.floor(Math.random() * 4);
+        building.transforms.rd.y = quarter * 90;
+        building.transforms.rr.y = quarter * Math.PI / 2;
+        building.shininess = 20;
+        // getObstacles les da un color al azar: mejor uno de la paleta
+        const base = BUILDING_COLORS[Math.floor(Math.random() * BUILDING_COLORS.length)];
+        const v = 0.9 + Math.random() * 0.15;
+        building.color = [base[0] * v, base[1] * v, base[2] * v, 1.0];
     }
 }
 
@@ -440,7 +633,9 @@ async function main(): Promise<number> {
     await initAgentsModel();
 
     // Paso 4: el mapa se pide una sola vez al iniciar
-    await getObstacles(scene, 'building');
+    // Cada edificio toma uno de los del skyline al azar
+    // (si no se cargo ninguno, se usa el cubo de antes)
+    await getObstacles(scene, BUILDING_MODELS.length > 0 ? BUILDING_MODELS : 'building');
     await getRoads(scene, 'road');
     await getDestinations(scene, 'destination');
     placeBuildings();
