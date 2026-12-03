@@ -19,10 +19,10 @@ import { M4, V3, type Mat4, type Vec3 } from '../libs/3d-lib';
 import { exportHeatmapPNG, resetHeatmap } from '../libs/heatmap.ts';
 import { Scene } from '../libs/scene_multi_shader.js';
 import { type Color } from '../libs/color.ts';
-import { Object3DProgram } from '../libs/object3d_multi_shader.ts';
+import { Object3DProgram, GeometryTemplate } from '../libs/object3d_multi_shader.ts';
 import { Camera3D } from '../libs/camera3d.ts';
 import { Light3D } from '../libs/light3d.ts';                       // Paso 2
-import { ObjLoader, type ObjArrays } from '../libs/obj_loader.js';  // Paso 3
+import { ObjLoader, type ObjArrays, type MaterialGroup } from '../libs/obj_loader.js';  // Paso 3
 import { DaySky } from '../libs/sky.ts';                            // Dia y noche
 
 // Functions and arrays for the communication with the API
@@ -33,6 +33,9 @@ import { agents, turns, obstacles, roads, destinations, trafficLights, stats,
 // Shaders Phong del repo (se quedan como estan)
 import vsColorGLSL from '../assets/shaders/vs_color.glsl?raw';
 import fsColorGLSL from '../assets/shaders/fs_color.glsl?raw';
+// TEXTURAS: Phong con sampler2D (para los autos)
+import vsTextureGLSL from '../assets/shaders/vs_texture.glsl?raw';
+import fsTextureGLSL from '../assets/shaders/fs_texture.glsl?raw';
 
 // Paso 3: modelos OBJ
 import mcqueenObj from '../assets/models/LightingMcqueen.obj?raw';
@@ -87,12 +90,37 @@ const BUILDING_COLORS: Color[] = [
     [0.60, 0.70, 0.68, 1.0],   // vidrio verdoso
 ];
 
+// TEXTURAS: un pedazo del modelo con su propio material.
+// Se dibuja con el mismo VAO del modelo, solo los vertices [start, start + count).
+interface ModelPart {
+    start: number;
+    count: number;
+    texture: WebGLTexture;
+    diffuse: Color;     // Kd (blanco si hay textura)
+    specular: Color;    // Ks
+    shininess: number;  // Ns
+}
+
+// TEXTURAS: piezas de cada modelo, guardadas por su geometria (template).
+// Las copias de duplicateObject comparten el template del objeto base,
+// asi que cada auto encuentra sus piezas sin tocar api_connection.ts.
+const MODEL_PARTS = new Map<GeometryTemplate, ModelPart[]>();
+
 
 class TrafficScene extends Scene {
 
     settings = {
         updateDelay: 1000,
+        // TEXTURAS: brillo minimo de los autos. Algunos MTL traen Ks = 0
+        // (Luigi) y sin esto se verian sin reflejo de la luz.
+        minSpecular: 0.4,
+        // TEXTURAS: multiplica el Ns del MTL (mas alto = brillo mas chico y fuerte)
+        shininessScale: 1.0,
     };
+
+    // TEXTURAS: cada imagen se carga una sola vez
+    textureCache = new Map<string, WebGLTexture>();
+    whiteTexture!: WebGLTexture;
 
     camera: Camera3D;
     // Paso 2. No se llama 'lights' porque Scene ya tiene un campo con ese nombre
@@ -105,6 +133,13 @@ class TrafficScene extends Scene {
     constructor(gl: WebGL2RenderingContext) {
         super(gl, {
             color: {vs: vsColorGLSL, fs: fsColorGLSL},
+            texture: {vs: vsTextureGLSL, fs: fsTextureGLSL},    // TEXTURAS
+        });
+
+        // TEXTURAS: textura blanca de 1 x 1 para materiales sin imagen.
+        // Blanco * Kd = Kd, asi que se ven con su color del MTL.
+        this.whiteTexture = twgl.createTexture(gl, {
+            src: [255, 255, 255, 255],
         });
 
         // El mapa mide 36 x 35 celdas: la camara mira a su centro
@@ -301,7 +336,76 @@ class TrafficScene extends Scene {
             pos[i + 2] = (pos[i + 2] - cz)     * s;
         }
 
-        this.addObject(name, 'color', objArrays, color);
+        // TEXTURAS: programa 'texture' y una pieza por material
+        const object = this.addObject(name, 'texture', objArrays, color);
+        this.setupParts(name, object, loader.groups, color);
+    }
+
+    /*
+     * TEXTURAS: carga una imagen como textura de WebGL (igual que
+     * 11_Lighting/06_light_textures.ts del profe).
+     * Las imagenes van en public/textures/<modelo>/, y Vite las sirve en
+     * /textures/<modelo>/<archivo>.
+     * Si la imagen no existe, se llama onError y el material usa su Kd.
+     */
+    getTexture(model: string, file: string, onError: () => void): WebGLTexture {
+        const url = encodeURI(`/textures/${model}/${file}`);
+        const cached = this.textureCache.get(url);
+        if (cached) {
+            return cached;
+        }
+        const { gl } = this;
+        const texture = twgl.createTexture(gl, {
+            src: url,
+            // Las 'vt' del OBJ empiezan abajo; las imagenes, arriba
+            flipY: 1,
+            // Mientras carga se ve blanca (en vez del azul de twgl)
+            color: [1, 1, 1, 1],
+            min: gl.LINEAR_MIPMAP_LINEAR,
+            mag: gl.LINEAR,
+        }, (err: unknown) => {
+            if (err) {
+                console.warn(`No se encontro la textura ${url}`);
+                onError();
+            }
+        });
+        this.textureCache.set(url, texture);
+        return texture;
+    }
+
+    /*
+     * TEXTURAS: crea las piezas (una por cada 'usemtl') del modelo 'name'.
+     *  - Con map_Kd: textura de la imagen y color difuso blanco.
+     *    Si la imagen no esta en public/textures, usa el color 'fallback'
+     *    (el que ya le dabas a cada auto en loadCar).
+     *  - Sin map_Kd: textura blanca y color difuso = Kd.
+     *  - Ks y Ns del MTL para el brillo (el reflejo de la luz).
+     */
+    setupParts(name: string, object: Object3DProgram,
+               groups: MaterialGroup[], fallback: Color): void {
+        const parts: ModelPart[] = groups.map(group => {
+            const mtl = group.material;
+            const kd: Color = mtl?.Kd
+                ? [mtl.Kd[0], mtl.Kd[1], mtl.Kd[2], 1.0]
+                : fallback;
+            const part: ModelPart = {
+                start: group.start,
+                count: group.count,
+                texture: this.whiteTexture,
+                diffuse: kd,
+                specular: mtl?.Ks
+                    ? [mtl.Ks[0], mtl.Ks[1], mtl.Ks[2], 1.0]
+                    : [0.5, 0.5, 0.5, 1.0],
+                shininess: mtl?.Ns ?? 30,
+            };
+            if (mtl?.map_Kd) {
+                part.diffuse = [1, 1, 1, 1];
+                part.texture = this.getTexture(name, mtl.map_Kd,
+                    () => { part.diffuse = fallback; part.texture = this.whiteTexture; });
+            }
+            return part;
+        });
+        MODEL_PARTS.set(object.template, parts);
     }
 
     /*
@@ -444,7 +548,30 @@ class TrafficScene extends Scene {
         gl.useProgram(object.programInfo.program);
         twgl.setUniforms(object.programInfo, uniforms);
         gl.bindVertexArray(object.vao);
-        twgl.drawBufferInfo(gl, object.bufferInfo);
+
+        // TEXTURAS: si el modelo tiene piezas, se dibuja una por una con su
+        // material y su textura. Todas usan el mismo VAO y las mismas matrices.
+        const parts = MODEL_PARTS.get(object.template);
+        if (!parts) {
+            twgl.drawBufferInfo(gl, object.bufferInfo);
+            return;
+        }
+        for (const part of parts) {
+            const min = this.settings.minSpecular;
+            twgl.setUniforms(object.programInfo, {
+                u_ambientColor: part.diffuse,
+                u_diffuseColor: part.diffuse,
+                u_specularColor: [
+                    Math.max(part.specular[0], min),
+                    Math.max(part.specular[1], min),
+                    Math.max(part.specular[2], min),
+                    1.0,
+                ],
+                u_shininess: Math.max(part.shininess * this.settings.shininessScale, 1),
+                u_texture: part.texture,
+            });
+            twgl.drawBufferInfo(gl, object.bufferInfo, gl.TRIANGLES, part.count, part.start);
+        }
     }
 
     async render(deltaTime: number): Promise<number> {
@@ -547,6 +674,11 @@ class TrafficScene extends Scene {
 
         const animFolder = gui.addFolder('Animation:');
         animFolder.add(this.settings, 'updateDelay', 0, 2000);
+
+        // TEXTURAS: para probar el brillo de los autos
+        const matFolder = gui.addFolder('Materiales:');
+        matFolder.add(this.settings, 'minSpecular', 0, 1).name('brillo minimo').decimals(2);
+        matFolder.add(this.settings, 'shininessScale', 0.1, 4).name('x Ns').decimals(2);
 
         const statsFolder = gui.addFolder('Simulation:');
         statsFolder.add(stats, 'currentStep').name('step').listen().disable();

@@ -15,6 +15,17 @@ export interface Material {
     Ka?: number[];  // The ambient a_color
     Ks?: number[];  // The specular a_color
     Kd?: number[];  // The diffuse color
+    map_Kd?: string;  // TEXTURAS: nombre del archivo de imagen (sin carpeta)
+}
+
+// TEXTURAS: un grupo de caras seguidas que usan el mismo material.
+// 'start' y 'count' se miden en vertices dentro de a_position,
+// que es justo lo que pide twgl.drawBufferInfo para dibujar un pedazo.
+export interface MaterialGroup {
+    name: string;
+    material: Material | undefined;
+    start: number;
+    count: number;
 }
 
 interface FaceRecord {
@@ -47,6 +58,8 @@ export interface ObjArrays {
 export class ObjLoader {
     private materials: Record<string, Material> = {};
     private materialInUse: Material | undefined = undefined;
+    // TEXTURAS: se llena en loadObj, un grupo por cada 'usemtl'
+    groups: MaterialGroup[] = [];
 
     /*
      * Extract the elements in a face as encoded in an OBJ file.
@@ -69,7 +82,16 @@ export class ObjLoader {
         // If a face contains texutures or normals, split them into an array
         // The result of the following line should look like:
         // [['2164', '65, '2164'], ['2172', '76', '2172'], ['1725', '77', '1725']]
-        let faceVerts: string[][] = parts.slice(1).map(face => face.split('/'));
+        const corners: string[][] = parts.slice(1)
+            .filter(p => p != '')
+            .map(face => face.split('/'));
+
+        // TEXTURAS: si la cara tiene 4 o mas esquinas (Luigi y el cono traen
+        // cuadros), se parte en triangulos: (0,1,2), (0,2,3), ...
+        const faceVerts: string[][] = [];
+        for (let i = 1; i < corners.length - 1; i++) {
+            faceVerts.push(corners[0], corners[i], corners[i + 1]);
+        }
 
         faceVerts.forEach(vert => {
             const vertex = vert.join('') != '' ? Number(vert) : undefined
@@ -131,7 +153,8 @@ export class ObjLoader {
         let partInfo: number[];
         const lines = objString.split('\n');
         lines.forEach(line => {
-            const parts = line.split(/\s+/);
+            // TEXTURAS: trim() quita tabs y '\r' del principio y del final
+            const parts = line.trim().split(/\s+/);
             switch (parts[0]) {
                 case 'v':
                     // Ignore the first part (the keyword),
@@ -145,7 +168,9 @@ export class ObjLoader {
                     break;
                 case 'vt':
                     partInfo = parts.slice(1).filter(vt => vt != '').map(Number);
-                    objData.textures.push(partInfo);
+                    // TEXTURAS: algunos OBJ (Luigi) traen 'vt u v w'.
+                    // WebGL solo usa u y v (a_texCoord tiene 2 componentes)
+                    objData.textures.push(partInfo.slice(0, 2));
                     break;
                 case 'f':
                     this.parseFace(parts, objData, arrays);
@@ -155,10 +180,31 @@ export class ObjLoader {
                     if (Object.prototype.hasOwnProperty.call(this.materials, parts[1])) {
                         // Set the active material to asign it to any face read afterwards
                         this.materialInUse = this.materials[parts[1]];
+                    } else {
+                        this.materialInUse = undefined;
                     }
+                    // TEXTURAS: empieza un grupo nuevo en el vertice actual
+                    this.groups.push({
+                        name: parts[1],
+                        material: this.materialInUse,
+                        start: arrays.a_position.data.length / 3,
+                        count: 0,
+                    });
                     break;
             }
         });
+
+        // TEXTURAS: contar los vertices de cada grupo
+        const total = arrays.a_position.data.length / 3;
+        if (this.groups.length == 0 || this.groups[0].start > 0) {
+            // Caras antes del primer 'usemtl' (o un OBJ sin materiales)
+            this.groups.unshift({ name: '', material: undefined, start: 0, count: 0 });
+        }
+        this.groups.forEach((group, i) => {
+            const end = i + 1 < this.groups.length ? this.groups[i + 1].start : total;
+            group.count = end - group.start;
+        });
+        this.groups = this.groups.filter(group => group.count > 0);
 
         //console.log("ATTRIBUTES:")
         //console.log(arrays);
@@ -179,7 +225,9 @@ export class ObjLoader {
 
         let lines = mtlString.split('\n');
         lines.forEach(line => {
-            const parts = line.split(/\s+/);
+            // TEXTURAS: trim() porque el MTL de Luigi tiene tabs al inicio
+            // (sin esto nunca se leian sus materiales)
+            const parts = line.trim().split(/\s+/);
             switch (parts[0]) {
                 case 'newmtl':
                     // Add a new entry into the object
@@ -197,6 +245,12 @@ export class ObjLoader {
                     break;
                 case 'Ks':  // The specular color
                     currentMtl.Ks = parts.slice(1).filter(v => v != '').map(Number);
+                    break;
+                case 'map_Kd':  // TEXTURAS: la imagen del color difuso
+                    // Puede traer espacios y carpetas de otra compu, como
+                    // 'C:/Users/.../body0_tex00.png' o 'maps\Tex_0038_7.png'.
+                    // Solo se guarda el nombre del archivo.
+                    currentMtl.map_Kd = parts.slice(1).join(' ').split(/[\\/]/).pop();
                     break;
             }
         });
