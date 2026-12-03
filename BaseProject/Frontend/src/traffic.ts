@@ -7,6 +7,7 @@
  *
  * Pasos 1-4: archivos, luces, modelos OBJ y mapa estatico.
  * Pasos 5-8: autos dinamicos, semaforos, interpolacion y GUI.
+ * Extra: ciclo de dia y noche con cielo procedural (libs/sky.ts).
  */
 
 
@@ -15,12 +16,14 @@
 import * as twgl from 'twgl-base.js';
 import GUI from 'lil-gui';
 import { M4, V3, type Mat4, type Vec3 } from '../libs/3d-lib';
+import { exportHeatmapPNG, resetHeatmap } from '../libs/heatmap.ts';
 import { Scene } from '../libs/scene_multi_shader.js';
 import { type Color } from '../libs/color.ts';
 import { Object3DProgram } from '../libs/object3d_multi_shader.ts';
 import { Camera3D } from '../libs/camera3d.ts';
 import { Light3D } from '../libs/light3d.ts';                       // Paso 2
 import { ObjLoader, type ObjArrays } from '../libs/obj_loader.js';  // Paso 3
+import { DaySky } from '../libs/sky.ts';                            // Dia y noche
 
 // Functions and arrays for the communication with the API
 import { agents, turns, obstacles, roads, destinations, trafficLights, stats,
@@ -75,6 +78,8 @@ class TrafficScene extends Scene {
     camera: Camera3D;
     // Paso 2. No se llama 'lights' porque Scene ya tiene un campo con ese nombre
     sun: Light3D;
+    // Cielo y ciclo de dia / noche: tambien mueve la luz 'sun'
+    sky: DaySky;
     elapsed: number = 0;
     updating: boolean = false;    // avoids overlapping requests
 
@@ -93,7 +98,9 @@ class TrafficScene extends Scene {
             [18, 0, 17]);   // Centro del mapa
         this.camera.setupControls();
 
-        // Paso 2: una luz arriba del mapa (igual que 02_lit_objects.ts)
+        // Paso 2: una luz arriba del mapa (igual que 02_lit_objects.ts).
+        // Los valores de abajo son solo iniciales: DaySky los reescribe
+        // en cada frame segun la hora del dia.
         this.sun = new Light3D(
             0,                      // ID
             [18, 30, 25],           // Posicion
@@ -101,6 +108,9 @@ class TrafficScene extends Scene {
             [1.0, 1.0, 1.0, 1.0],   // Difusa
             [1.0, 1.0, 1.0, 1.0],   // Especular
         );
+
+        // Cielo: la luz orbita alrededor del centro del mapa
+        this.sky = new DaySky(gl, this.sun, [18, 0, 17]);
 
         // Paso 3: un objeto base por tipo. Los demas se copian de estos.
         // Autos: se acomodan solos (ver loadCar). 'nose' es hacia donde
@@ -251,12 +261,16 @@ class TrafficScene extends Scene {
     async render(deltaTime: number): Promise<number> {
         const { gl } = this;
 
-        // Cielo azul claro en lugar de negro
+        // Se borra el color y la profundidad. El cielo cubre toda la
+        // pantalla, asi que el color de fondo ya no se ve.
         gl.clearColor(0.6, 0.8, 1.0, 1);
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
         gl.enable(gl.CULL_FACE);
         gl.enable(gl.DEPTH_TEST);
+
+        // Dia y noche: avanza la hora y ajusta la luz ANTES de mandarla
+        this.sky.update(deltaTime);
 
         // Paso 2: mandar la luz a los shaders (sin esto todo se ve negro)
         const globalUniforms = {
@@ -273,6 +287,9 @@ class TrafficScene extends Scene {
 
         this.camera.checkKeys();
         const viewProjectionMatrix = this.camera.setupViewProjection(gl);
+
+        // El cielo va primero: lo demas se dibuja encima
+        this.sky.draw(viewProjectionMatrix, this.camera.posArray);
 
         // Paso 4: mapa estatico
         this.renderList(roads, viewProjectionMatrix);
@@ -365,17 +382,29 @@ class TrafficScene extends Scene {
             cam.target.z = 17;
             cam.panOffset = [0, 0, 0];
         } }, 'reset').name('vista inicial');
+        // Con la vista inicial el horizonte queda fuera de pantalla: esta
+        // vista baja la camara para ver el sol, la luna y las estrellas.
+        camFolder.add({ cielo: () => {
+            cam.elevation = 0.12;
+            cam.distance = 55;
+        } }, 'cielo').name('ver cielo');
 
-        // Paso 2: mover la luz desde la GUI
-        const lightFolder = gui.addFolder('Light:');
-        lightFolder.add(this.sun.position, 'x', -10, 50).decimals(1);
-        lightFolder.add(this.sun.position, 'y', 0, 60).decimals(1);
-        lightFolder.add(this.sun.position, 'z', -10, 50).decimals(1);
-        lightFolder.addColor(this.sun, 'ambient');
-        lightFolder.addColor(this.sun, 'diffuse');
-        lightFolder.close();
+        // Dia y noche: hora, ciclo automatico y atajos
+        this.sky.setupUI(gui);
+
+        // Heatmaps: generate the images and the CSV files
+        const heatFolder = gui.addFolder('Heatmap:');
+        const cells = (list: Object3DProgram[]): [number, number][] =>
+            list.map((o) => [o.posArray[0], o.posArray[2]]);
+        heatFolder.add({ png: () => exportHeatmapPNG({
+            buildings: cells(obstacles),
+            roads: cells(roads),
+            destinations: cells(destinations),
+        }) }, 'png').name('generar mapas (PNG)');
+        heatFolder.add({ reset: () => resetHeatmap() }, 'reset').name('reiniciar conteo');
     }
 }
+
 
 /*
  * Paso 4: ajusta los edificios despues de pedirlos al servidor.
