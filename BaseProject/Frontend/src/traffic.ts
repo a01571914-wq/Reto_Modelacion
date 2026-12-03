@@ -108,9 +108,7 @@ interface ModelPart {
 // asi que cada auto encuentra sus piezas sin tocar api_connection.ts.
 const MODEL_PARTS = new Map<GeometryTemplate, ModelPart[]>();
 
-// LUCES: tiene que ser igual a MAX_POINT_LIGHTS de fs_color / fs_texture
-const MAX_POINT_LIGHTS = 64;
-// LUCES: colores neon para las luces de algunos edificios
+// LUCES: colores neon para los edificios iluminados
 const NEON_COLORS: Color[] = [
     [1.0, 0.2, 0.6, 1.0],   // rosa
     [0.1, 0.8, 1.0, 1.0],   // cian
@@ -118,12 +116,6 @@ const NEON_COLORS: Color[] = [
     [0.2, 1.0, 0.4, 1.0],   // verde
     [1.0, 0.5, 0.1, 1.0],   // naranja
 ];
-
-// LUCES: una luz de punto (posicion en el mundo y color)
-interface PointLight {
-    position: number[];
-    color: Color;
-}
 
 
 class TrafficScene extends Scene {
@@ -135,16 +127,13 @@ class TrafficScene extends Scene {
         minSpecular: 0.4,
         // TEXTURAS: multiplica el Ns del MTL (mas alto = brillo mas chico y fuerte)
         shininessScale: 1.0,
-        // LUCES: luces de semaforos y edificios
-        lightIntensity: 3.0,    // que tan fuertes son
-        lightRange: 4.0,        // hasta que distancia llegan (en celdas)
-        buildingLights: 16,     // cuantos edificios tienen luz
-        trafficLightWeight: 0.6,    // fuerza de los semaforos
-        buildingLightWeight: 1.6,   // fuerza de los edificios
+        // LUCES: edificios que brillan (sin cambiar los shaders Phong)
+        glow: 0.8,              // que tanto brillan
+        buildingLights: 60,     // cuantos edificios brillan
     };
 
-    // LUCES: luces de los edificios (se escogen al azar en pickBuildingLights)
-    buildingLights: PointLight[] = [];
+    // LUCES: color de brillo de cada edificio iluminado
+    glowing = new Map<Object3DProgram, Color>();
 
     // TEXTURAS: cada imagen se carga una sola vez
     textureCache = new Map<string, WebGLTexture>();
@@ -616,7 +605,10 @@ class TrafficScene extends Scene {
             u_world: transforms,
             u_worldViewProjection: wvpMat,
             u_worldInverseTransform: normalMat,
-            u_ambientColor: object.color,
+            // LUCES: los semaforos brillan con su color (verde o rojo)
+            u_ambientColor: trafficLights.includes(object)
+                ? this.glowColor(object.color, object.color)
+                : object.color,
             u_diffuseColor: object.color,
             u_specularColor: object.color,
             // Las copias de duplicateObject no traen shininess
@@ -637,10 +629,12 @@ class TrafficScene extends Scene {
             twgl.drawBufferInfo(gl, object.bufferInfo);
             return;
         }
+        const glow = this.glowing.get(object);      // LUCES
         for (const part of parts) {
             const min = this.settings.minSpecular;
             twgl.setUniforms(object.programInfo, {
-                u_ambientColor: part.diffuse,
+                // LUCES: los edificios escogidos brillan con su color neon
+                u_ambientColor: glow ? this.glowColor(part.diffuse, glow) : part.diffuse,
                 u_diffuseColor: part.diffuse,
                 u_specularColor: [
                     Math.max(part.specular[0], min),
@@ -680,7 +674,6 @@ class TrafficScene extends Scene {
         for (const [_name, program] of this.programs) {
             gl.useProgram(program.program);
             twgl.setUniforms(program, globalUniforms);
-            twgl.setUniforms(program, this.pointLightUniforms());   // LUCES
         }
 
         this.camera.checkKeys();
@@ -714,79 +707,42 @@ class TrafficScene extends Scene {
     }
 
     /*
-     * LUCES: junta las luces de punto en arreglos para el shader, igual
-     * que 11_Lighting/05_multiple_lights.ts del profe (lightPositions,
-     * lightDiffuses). Se hace en cada frame porque los semaforos cambian.
+     * LUCES: hace que un objeto "brille" aunque sea de noche, solo con
+     * los uniforms de Phong que ya existen. El shader calcula:
+     *     ambiente = u_ambientColor * u_ambientLight
+     * Si u_ambientColor = color / u_ambientLight, el ambiente da el color
+     * completo sin importar que tan oscura este la noche. Es lo que hace
+     * que los semaforos se vean prendidos. Regresa el u_ambientColor.
      */
-    pointLightUniforms() {
-        const lights: PointLight[] = [];
-        // Cada semaforo ilumina con su color (verde o rojo). Van en
-        // pares (un semaforo por carril), por eso pesan un poco menos.
-        const t = this.settings.trafficLightWeight;
-        for (const light of trafficLights) {
-            const c = light.color;
-            lights.push({
-                position: [light.posArray[0], 0.8, light.posArray[2]],
-                color: [c[0] * t, c[1] * t, c[2] * t, 1.0],
-            });
-        }
-        const b = this.settings.buildingLightWeight;
-        for (const light of this.buildingLights) {
-            const c = light.color;
-            lights.push({
-                position: light.position,
-                color: [c[0] * b, c[1] * b, c[2] * b, 1.0],
-            });
-        }
-
-        const positions: number[] = [];
-        const colors: number[] = [];
-        for (const light of lights.slice(0, MAX_POINT_LIGHTS)) {
-            positions.push(...light.position);
-            colors.push(...light.color);
-        }
-
-        // De dia casi no se notan: se encienden conforme oscurece.
+    glowColor(base: Color, glow: Color): Color {
+        const amb = this.sun.ambient;
+        // De dia casi no se nota: brilla conforme oscurece.
         // sunDir[1] es la altura del sol (1 = mediodia, negativo = noche).
         const night = Math.min(Math.max((0.2 - this.sky.sunDir[1]) / 0.4, 0), 1);
-
-        return {
-            u_numPointLights: positions.length / 3,
-            // twgl no acepta arreglos vacios
-            u_pointLightPosition: positions.length > 0 ? positions : [0, 0, 0],
-            u_pointLightColor: colors.length > 0 ? colors : [0, 0, 0, 0],
-            u_pointLightRange: this.settings.lightRange,
-            u_pointLightIntensity: this.settings.lightIntensity * (0.25 + 0.75 * night),
-        };
+        const k = this.settings.glow * night;
+        return [
+            base[0] + glow[0] * k / Math.max(amb[0], 0.01),
+            base[1] + glow[1] * k / Math.max(amb[1], 0.01),
+            base[2] + glow[2] * k / Math.max(amb[2], 0.01),
+            1.0,
+        ];
     }
 
     /*
-     * LUCES: escoge 'buildingLights' edificios al azar que esten junto a
-     * una calle, y pone una luz de color entre el edificio y la calle
-     * (como un letrero). Asi se pinta la pared del edificio y la calle.
+     * LUCES: escoge 'buildingLights' edificios al azar y les da un
+     * color neon para que brillen (ver glowColor).
      */
     pickBuildingLights(): void {
-        const roadCells = new Set(roads.map((r) => `${r.posArray[0]},${r.posArray[2]}`));
-        const candidates: PointLight[] = [];
-        for (const building of obstacles) {
-            const [x, , z] = building.posArray;
-            for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-                if (roadCells.has(`${x + dx},${z + dz}`)) {
-                    candidates.push({
-                        position: [x + dx * 0.6, 0.5, z + dz * 0.6],
-                        color: NEON_COLORS[Math.floor(Math.random() * NEON_COLORS.length)],
-                    });
-                    break;
-                }
-            }
-        }
-        // Revolver y quedarse con los primeros (sin pasarse del maximo)
-        for (let i = candidates.length - 1; i > 0; i--) {
+        this.glowing.clear();
+        const list = [...obstacles];
+        for (let i = list.length - 1; i > 0; i--) {
             const j = Math.floor(Math.random() * (i + 1));
-            [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
+            [list[i], list[j]] = [list[j], list[i]];
         }
-        const room = Math.max(MAX_POINT_LIGHTS - trafficLights.length, 0);
-        this.buildingLights = candidates.slice(0, Math.min(this.settings.buildingLights, room));
+        for (const building of list.slice(0, this.settings.buildingLights)) {
+            const color = NEON_COLORS[Math.floor(Math.random() * NEON_COLORS.length)];
+            this.glowing.set(building, color);
+        }
     }
 
     // Dibuja todos los objetos de una lista
@@ -871,15 +827,12 @@ class TrafficScene extends Scene {
             cam.distance = 55;
         } }, 'cielo').name('ver cielo');
 
-        // LUCES: semaforos y edificios
+        // LUCES: semaforos y edificios que brillan
         const lightFolder = gui.addFolder('Luces');
-        lightFolder.add(this.settings, 'lightIntensity', 0, 4).name('Intensidad').decimals(2);
-        lightFolder.add(this.settings, 'lightRange', 0.5, 8).name('Alcance').decimals(1);
-        lightFolder.add(this.settings, 'buildingLights', 0, MAX_POINT_LIGHTS - trafficLights.length, 1)
+        lightFolder.add(this.settings, 'glow', 0, 2).name('Brillo').decimals(2);
+        lightFolder.add(this.settings, 'buildingLights', 0, obstacles.length, 1)
             .name('Edificios con luz')
             .onFinishChange(() => this.pickBuildingLights());
-        lightFolder.add(this.settings, 'trafficLightWeight', 0, 2).name('Semáforos').decimals(2);
-        lightFolder.add(this.settings, 'buildingLightWeight', 0, 3).name('Edificios').decimals(2);
 
         // Dia y noche: hora, ciclo automatico y atajos
         this.sky.setupUI(gui);
@@ -945,7 +898,7 @@ async function main(): Promise<number> {
 
     await getAgents(scene, CAR_MODELS);
     await getTrafficLights(scene, 'trafficLight');
-    // LUCES: despues de tener calles, edificios y semaforos
+    // LUCES: despues de tener los edificios
     scene.pickBuildingLights();
 
     scene.setupUI();
