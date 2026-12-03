@@ -63,6 +63,13 @@ async function fetchPositions(endpoint: string): Promise<any[]> {
     return result.positions ?? [];
 }
 
+// Aparicion de coches (sliders de la GUI). Al inicio: 1 coche por
+// esquina (4) cada 10 steps.
+export const simConfig = {
+    spawnEvery: 10,     // cada cuantos steps aparecen coches
+    carsPerSpawn: 4,    // cuantos coches aparecen (1 a 4, uno por esquina)
+};
+
 // Define the data object to send to the server
 const initData = {
     NAgents: 20,
@@ -82,7 +89,7 @@ export async function initAgentsModel() {
         let response = await fetch(agent_server_uri + "init", {
             method: 'POST',
             headers: { 'Content-Type':'application/json' },
-            body: JSON.stringify(initData)
+            body: JSON.stringify({ ...initData, ...simConfig })
         });
 
         // Check if the response was successful
@@ -283,4 +290,44 @@ export async function update(
     } catch (error) {
         console.log(error);
     }
+}
+
+/*
+ * Manda la aparicion de coches al servidor sin reiniciar (POST /config).
+ * Se llama cada vez que se mueve un slider de la GUI.
+ */
+export async function sendConfig() {
+    try {
+        await fetch(agent_server_uri + "config", {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(simConfig),
+        });
+    } catch (error) {
+        console.log(error);
+    }
+}
+
+/*
+ * Reinicia la simulacion: crea un modelo nuevo en el servidor, borra
+ * los coches de la escena y vuelve a pedir coches y semaforos.
+ * El mapa (calles, edificios, destinos) no cambia, asi que se queda.
+ */
+export async function resetSimulation(
+    scene: Scene,
+    carName: string | string[],
+    lightName: string,
+) {
+    await initAgentsModel();
+    for (const car of agents) {
+        scene.removeObject('car' + car.id);
+    }
+    agents.length = 0;
+    turns.clear();
+    stats.currentStep = 0;
+    stats.activeCars = 0;
+    stats.arrived = 0;
+    stats.running = true;
+    await getAgents(scene, carName);
+    await getTrafficLights(scene, lightName);
 }

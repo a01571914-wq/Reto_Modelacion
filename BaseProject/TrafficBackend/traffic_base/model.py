@@ -14,9 +14,15 @@ class CityModel(Model):
         seed: Random seed for the model
     """
 
-    def __init__(self, N, seed=42):
+    def __init__(self, N, seed=42, spawn_every=10, cars_per_spawn=4):
 
         super().__init__(seed=seed)
+
+        # Aparicion de coches (se pueden cambiar desde la GUI con /config):
+        #  spawn_every:    cada cuantos steps aparecen coches (1 = en cada step)
+        #  cars_per_spawn: cuantos coches aparecen esa vez (1 a 4, uno por esquina)
+        self.spawn_every = spawn_every
+        self.cars_per_spawn = cars_per_spawn
 
         # Load the map dictionary. The dictionary maps the characters in the map file to the corresponding agent.
         dataDictionary = json.load(open("city_files/mapDictionary.json"))
@@ -143,17 +149,20 @@ class CityModel(Model):
         return "Left"
 
     def spawn_cars(self):
-        added = 0
-        for pos in self.corners:
-            cell = self.grid[pos]
-            if not any(isinstance(a, Car) for a in cell.agents):
-                Car(self, cell, self.random.choice(self.destinations))
-                added += 1
-        if added == 0:
+        """Pone hasta cars_per_spawn coches, maximo uno por esquina libre."""
+        free = [pos for pos in self.corners
+                if not any(isinstance(a, Car) for a in self.grid[pos].agents)]
+        # Las esquinas en orden al azar, para que no salgan siempre de la misma
+        self.random.shuffle(free)
+        for pos in free[:self.cars_per_spawn]:
+            Car(self, self.grid[pos], self.random.choice(self.destinations))
+        # Si las 4 esquinas estan ocupadas la ciudad se lleno: se detiene
+        if len(free) == 0:
             self.running = False
 
     def step(self):
         """Advance the model by one step."""
-        if self.steps % 10 == 1:
+        # Steps 1, 1 + spawn_every, 1 + 2 * spawn_every, ...
+        if (self.steps - 1) % self.spawn_every == 0:
             self.spawn_cars()
         self.agents.shuffle_do("step")

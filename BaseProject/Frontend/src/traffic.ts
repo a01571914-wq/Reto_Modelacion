@@ -28,7 +28,8 @@ import { DaySky } from '../libs/sky.ts';                            // Dia y noc
 // Functions and arrays for the communication with the API
 import { agents, turns, obstacles, roads, destinations, trafficLights, stats,
          initAgentsModel, update, getAgents, getObstacles,
-         getRoads, getDestinations, getTrafficLights } from '../libs/api_connection.js';
+         getRoads, getDestinations, getTrafficLights,
+         simConfig, sendConfig, resetSimulation } from '../libs/api_connection.js';
 
 // Shaders Phong del repo (se quedan como estan)
 import vsColorGLSL from '../assets/shaders/vs_color.glsl?raw';
@@ -70,6 +71,7 @@ import cozyConeMtl from '../assets/models/cozycone9_sketchfab.mtl?raw';
 import roadObj from '../assets/models/road.obj?raw';
 // Skyline: varios edificios en un solo OBJ (ver loadSkyline)
 import skylineObj from '../assets/models/BACKGROUND_CITY_SKYLINE.obj?raw';
+import skylineMtl from '../assets/models/BACKGROUND_CITY_SKYLINE.mtl?raw';   // TEXTURAS
 
 // Nombres de los modelos de auto. Cada auto nuevo toma uno al azar.
 const CAR_MODELS = ['mcqueen', 'luigi', 'filmore', 'francesco', 'guido', 'mater', 'ramone', 'model', 'sheriff', 'dochudson', 'sally', 'flo'];
@@ -106,6 +108,23 @@ interface ModelPart {
 // asi que cada auto encuentra sus piezas sin tocar api_connection.ts.
 const MODEL_PARTS = new Map<GeometryTemplate, ModelPart[]>();
 
+// LUCES: tiene que ser igual a MAX_POINT_LIGHTS de fs_color / fs_texture
+const MAX_POINT_LIGHTS = 64;
+// LUCES: colores neon para las luces de algunos edificios
+const NEON_COLORS: Color[] = [
+    [1.0, 0.2, 0.6, 1.0],   // rosa
+    [0.1, 0.8, 1.0, 1.0],   // cian
+    [0.6, 0.3, 1.0, 1.0],   // morado
+    [0.2, 1.0, 0.4, 1.0],   // verde
+    [1.0, 0.5, 0.1, 1.0],   // naranja
+];
+
+// LUCES: una luz de punto (posicion en el mundo y color)
+interface PointLight {
+    position: number[];
+    color: Color;
+}
+
 
 class TrafficScene extends Scene {
 
@@ -116,7 +135,16 @@ class TrafficScene extends Scene {
         minSpecular: 0.4,
         // TEXTURAS: multiplica el Ns del MTL (mas alto = brillo mas chico y fuerte)
         shininessScale: 1.0,
+        // LUCES: luces de semaforos y edificios
+        lightIntensity: 3.0,    // que tan fuertes son
+        lightRange: 4.0,        // hasta que distancia llegan (en celdas)
+        buildingLights: 16,     // cuantos edificios tienen luz
+        trafficLightWeight: 0.6,    // fuerza de los semaforos
+        buildingLightWeight: 1.6,   // fuerza de los edificios
     };
+
+    // LUCES: luces de los edificios (se escogen al azar en pickBuildingLights)
+    buildingLights: PointLight[] = [];
 
     // TEXTURAS: cada imagen se carga una sola vez
     textureCache = new Map<string, WebGLTexture>();
@@ -165,6 +193,8 @@ class TrafficScene extends Scene {
 
         // Cielo: la luz orbita alrededor del centro del mapa
         this.sky = new DaySky(gl, this.sun, [18, 0, 17]);
+        // LUCES: empieza de noche para que se vean las luces
+        this.sky.settings.hour = 0;
 
         // Paso 3: un objeto base por tipo. Los demas se copian de estos.
         // Autos: se acomodan solos (ver loadCar). 'nose' es hacia donde
@@ -187,7 +217,7 @@ class TrafficScene extends Scene {
         this.loadModel('trafficLight', stoplightObj, stoplightMtl, 0.4);
         this.loadModel('building', cubeObj, '', 0.45, [0.55, 0.6, 0.7, 1.0]);
         // Edificios: los del OBJ del skyline
-        this.loadSkyline(skylineObj, 0.9, 2.5);
+        this.loadSkyline(skylineObj, skylineMtl, 0.9, 2.5);
         // Calle: tramo recto de road.obj (largo en Z, banquetas a los lados),
         // ajustado a una celda y girado segun la direccion (ver loadTile)
         this.loadTile('road', roadObj, '', [0.3, 0.3, 0.32, 1.0], 0.08);
@@ -264,7 +294,34 @@ class TrafficScene extends Scene {
             pos[i + 2] = (pos[i + 2] - min[2]) / (max[2] - min[2]) - 0.5;
         }
 
-        this.addObject(name, 'color', objArrays, color);
+        // TEXTURAS: se usan las 'vt' de road.obj con su imagen
+        // (public/textures/road/road_Polygon_1_BaseColor.png)
+        const object = this.addObject(name, 'texture', objArrays, color);
+        this.setupTexturedPart(object, 'road', 'road_Polygon_1_BaseColor.png',
+                               color, pos.length / 3);
+    }
+
+    /*
+     * TEXTURAS: el modelo entero es una sola pieza con la imagen
+     * public/textures/<folder>/<file>. Si la imagen no esta, usa 'fallback'.
+     */
+    setupTexturedPart(object: Object3DProgram, folder: string, file: string,
+                      fallback: Color, count: number): void {
+        const part: ModelPart = {
+            start: 0,
+            count: count,
+            texture: this.whiteTexture,
+            diffuse: [1, 1, 1, 1],
+            specular: [0.3, 0.3, 0.3, 1.0],
+            shininess: 40,
+        };
+        if (file != '') {
+            part.texture = this.getTexture(folder, file,
+                () => { part.diffuse = fallback; part.texture = this.whiteTexture; });
+        } else {
+            part.diffuse = fallback;
+        }
+        MODEL_PARTS.set(object.template, [part]);
     }
 
     /*
@@ -415,7 +472,10 @@ class TrafficScene extends Scene {
      *
      *  - Cada bloque 'o' cuyo nombre tenga 'BUILDING' es un edificio.
      *  - Las luces se ignoran: son cuadros planos que solo se ven bien con
-     *    su textura transparente, que no viene incluida.
+     *    su textura transparente.
+     *  - TEXTURAS: cada edificio usa la imagen (map_Kd) de su material:
+     *    BACKGROUND_BUILDING_1_DIFFUSE_TEST.png o ..._2_..., en
+     *    public/textures/skyline/. Las 'vt' del OBJ ya apuntan a esas imagenes.
      *  - El OBJ se lee UNA sola vez y despues se reparten los triangulos.
      *  - Cada edificio se centra, se apoya en y = 0 y se escala igual en
      *    los 3 ejes para que su lado mas largo (en X/Z) mida 'fit' y su
@@ -423,11 +483,13 @@ class TrafficScene extends Scene {
      *  - Se crean los objetos base 'skyline0', 'skyline1', ...
      *    (en BUILDING_MODELS).
      */
-    loadSkyline(objString: string, fit: number = 0.9, maxHeight: number = 2.5): void {
+    loadSkyline(objString: string, mtlString: string,
+                fit: number = 0.9, maxHeight: number = 2.5): void {
         // 1. Triangular y anotar a que bloque 'o' pertenece cada triangulo
         const lines: string[] = [];
         const blockOfTri: number[] = [];
         const isBuilding: boolean[] = [];
+        const blockMaterial: string[] = [];   // TEXTURAS: 'usemtl' de cada bloque
         let block = -1;
         for (const raw of objString.split('\n')) {
             const line = raw.trim();
@@ -435,6 +497,9 @@ class TrafficScene extends Scene {
             if (parts[0] == 'o') {
                 block++;
                 isBuilding.push((parts[1] ?? '').toUpperCase().includes('BUILDING'));
+                blockMaterial.push('');
+            } else if (parts[0] == 'usemtl' && block >= 0) {
+                blockMaterial[block] = parts[1];
             } else if (parts[0] == 'f') {
                 const v = parts.slice(1);
                 for (let i = 1; i < v.length - 1; i++) {
@@ -447,33 +512,44 @@ class TrafficScene extends Scene {
         }
 
         // 2. Leer el OBJ completo una vez
-        const all = new ObjLoader().loadObj(lines.join('\n'));
+        const loader = new ObjLoader();
+        loader.loadMtl(mtlString);
+        const all = loader.loadObj(lines.join('\n'));
         const P = all.a_position.data;
         const N = all.a_normal.data;
+        const T = all.a_texCoord.data;    // TEXTURAS: 2 numeros por vertice
+        // TEXTURAS: nombre del material -> archivo de imagen (map_Kd)
+        const imageOf = new Map<string, string>();
+        for (const group of loader.groups) {
+            imageOf.set(group.name, group.material?.map_Kd ?? '');
+        }
         if (P.length / 9 != blockOfTri.length) {
             console.warn('loadSkyline: triangulos no coinciden',
                          P.length / 9, blockOfTri.length);
         }
 
         // 3. Repartir los triangulos por edificio
-        const buildings = new Map<number, { p: number[], n: number[] }>();
+        const buildings = new Map<number, { p: number[], n: number[], t: number[] }>();
         for (let t = 0; t < blockOfTri.length; t++) {
             const b = blockOfTri[t];
             if (!isBuilding[b]) continue;
             let h = buildings.get(b);
             if (!h) {
-                h = { p: [], n: [] };
+                h = { p: [], n: [], t: [] };
                 buildings.set(b, h);
             }
             for (let k = t * 9; k < t * 9 + 9; k++) {
                 h.p.push(P[k]);
                 h.n.push(N[k] ?? 0);
             }
+            for (let k = t * 6; k < t * 6 + 6; k++) {
+                h.t.push(T[k] ?? 0);
+            }
         }
 
         // 4. Normalizar cada edificio y crear su objeto base
         [...buildings.keys()].sort((a, b) => a - b).forEach((b, idx) => {
-            const { p, n } = buildings.get(b)!;
+            const { p, n, t } = buildings.get(b)!;
             const min = [Infinity, Infinity, Infinity];
             const max = [-Infinity, -Infinity, -Infinity];
             for (let i = 0; i < p.length; i += 3) {
@@ -497,10 +573,15 @@ class TrafficScene extends Scene {
                 a_position: { numComponents: 3, data: p },
                 a_normal:   { numComponents: 3, data: n },
                 a_color:    { numComponents: 4, data: new Array(count * 4).fill(1) },
-                a_texCoord: { numComponents: 2, data: new Array(count * 2).fill(0) },
+                a_texCoord: { numComponents: 2, data: t },     // TEXTURAS
             };
             const name = 'skyline' + idx;
-            this.addObject(name, 'color', arrays, BUILDING_COLORS[idx % BUILDING_COLORS.length]);
+            // TEXTURAS: programa 'texture' con la imagen de su material.
+            // Si la imagen no esta, se ve con su color de la paleta.
+            const color = BUILDING_COLORS[idx % BUILDING_COLORS.length];
+            const object = this.addObject(name, 'texture', arrays, color);
+            this.setupTexturedPart(object, 'skyline', imageOf.get(blockMaterial[b]) ?? '',
+                                   color, count);
             BUILDING_MODELS.push(name);
         });
 
@@ -599,6 +680,7 @@ class TrafficScene extends Scene {
         for (const [_name, program] of this.programs) {
             gl.useProgram(program.program);
             twgl.setUniforms(program, globalUniforms);
+            twgl.setUniforms(program, this.pointLightUniforms());   // LUCES
         }
 
         this.camera.checkKeys();
@@ -629,6 +711,82 @@ class TrafficScene extends Scene {
         }
 
         return 0;
+    }
+
+    /*
+     * LUCES: junta las luces de punto en arreglos para el shader, igual
+     * que 11_Lighting/05_multiple_lights.ts del profe (lightPositions,
+     * lightDiffuses). Se hace en cada frame porque los semaforos cambian.
+     */
+    pointLightUniforms() {
+        const lights: PointLight[] = [];
+        // Cada semaforo ilumina con su color (verde o rojo). Van en
+        // pares (un semaforo por carril), por eso pesan un poco menos.
+        const t = this.settings.trafficLightWeight;
+        for (const light of trafficLights) {
+            const c = light.color;
+            lights.push({
+                position: [light.posArray[0], 0.8, light.posArray[2]],
+                color: [c[0] * t, c[1] * t, c[2] * t, 1.0],
+            });
+        }
+        const b = this.settings.buildingLightWeight;
+        for (const light of this.buildingLights) {
+            const c = light.color;
+            lights.push({
+                position: light.position,
+                color: [c[0] * b, c[1] * b, c[2] * b, 1.0],
+            });
+        }
+
+        const positions: number[] = [];
+        const colors: number[] = [];
+        for (const light of lights.slice(0, MAX_POINT_LIGHTS)) {
+            positions.push(...light.position);
+            colors.push(...light.color);
+        }
+
+        // De dia casi no se notan: se encienden conforme oscurece.
+        // sunDir[1] es la altura del sol (1 = mediodia, negativo = noche).
+        const night = Math.min(Math.max((0.2 - this.sky.sunDir[1]) / 0.4, 0), 1);
+
+        return {
+            u_numPointLights: positions.length / 3,
+            // twgl no acepta arreglos vacios
+            u_pointLightPosition: positions.length > 0 ? positions : [0, 0, 0],
+            u_pointLightColor: colors.length > 0 ? colors : [0, 0, 0, 0],
+            u_pointLightRange: this.settings.lightRange,
+            u_pointLightIntensity: this.settings.lightIntensity * (0.25 + 0.75 * night),
+        };
+    }
+
+    /*
+     * LUCES: escoge 'buildingLights' edificios al azar que esten junto a
+     * una calle, y pone una luz de color entre el edificio y la calle
+     * (como un letrero). Asi se pinta la pared del edificio y la calle.
+     */
+    pickBuildingLights(): void {
+        const roadCells = new Set(roads.map((r) => `${r.posArray[0]},${r.posArray[2]}`));
+        const candidates: PointLight[] = [];
+        for (const building of obstacles) {
+            const [x, , z] = building.posArray;
+            for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+                if (roadCells.has(`${x + dx},${z + dz}`)) {
+                    candidates.push({
+                        position: [x + dx * 0.6, 0.5, z + dz * 0.6],
+                        color: NEON_COLORS[Math.floor(Math.random() * NEON_COLORS.length)],
+                    });
+                    break;
+                }
+            }
+        }
+        // Revolver y quedarse con los primeros (sin pasarse del maximo)
+        for (let i = candidates.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
+        }
+        const room = Math.max(MAX_POINT_LIGHTS - trafficLights.length, 0);
+        this.buildingLights = candidates.slice(0, Math.min(this.settings.buildingLights, room));
     }
 
     // Dibuja todos los objetos de una lista
@@ -672,23 +830,26 @@ class TrafficScene extends Scene {
     setupUI() {
         const gui = new GUI();
 
-        const animFolder = gui.addFolder('Animation:');
-        animFolder.add(this.settings, 'updateDelay', 0, 2000);
-
-        // TEXTURAS: para probar el brillo de los autos
-        const matFolder = gui.addFolder('Materiales:');
-        matFolder.add(this.settings, 'minSpecular', 0, 1).name('brillo minimo').decimals(2);
-        matFolder.add(this.settings, 'shininessScale', 0.1, 4).name('x Ns').decimals(2);
-
-        const statsFolder = gui.addFolder('Simulation:');
-        statsFolder.add(stats, 'currentStep').name('step').listen().disable();
-        statsFolder.add(stats, 'activeCars').name('active cars').listen().disable();
-        statsFolder.add(stats, 'arrived').name('arrived').listen().disable();
+        // Simulacion: velocidad, aparicion de coches y reinicio
+        const simFolder = gui.addFolder('Simulación');
+        simFolder.add(this.settings, 'updateDelay', 100, 2000, 50).name('Duración (ms)');
+        simFolder.add(simConfig, 'spawnEvery', 1, 20, 1).name('Aparición cada (steps)')
+            .onFinishChange(() => sendConfig());
+        simFolder.add(simConfig, 'carsPerSpawn', 1, 4, 1).name('Vehículos x paso')
+            .onFinishChange(() => sendConfig());
+        simFolder.add({ reset: async () => {
+            await resetSimulation(this, CAR_MODELS, 'trafficLight');
+            resetHeatmap();
+            this.elapsed = 0;
+        } }, 'reset').name('Reiniciar simulación');
+        simFolder.add(stats, 'currentStep').name('step').listen().disable();
+        simFolder.add(stats, 'activeCars').name('coches activos').listen().disable();
+        simFolder.add(stats, 'arrived').name('llegaron').listen().disable();
 
         // Camara desde la GUI, ademas de las teclas. Con listen() los
         // sliders se mueven solos cuando usas las teclas.
         const cam = this.camera;
-        const camFolder = gui.addFolder('Camera:');
+        const camFolder = gui.addFolder('Cámara');
         camFolder.add(cam, 'azimuth', -Math.PI, Math.PI).name('giro').decimals(2).listen();
         camFolder.add(cam, 'elevation', cam.minElevation, cam.maxElevation)
             .name('altura').decimals(2).listen();
@@ -709,6 +870,16 @@ class TrafficScene extends Scene {
             cam.elevation = 0.12;
             cam.distance = 55;
         } }, 'cielo').name('ver cielo');
+
+        // LUCES: semaforos y edificios
+        const lightFolder = gui.addFolder('Luces');
+        lightFolder.add(this.settings, 'lightIntensity', 0, 4).name('Intensidad').decimals(2);
+        lightFolder.add(this.settings, 'lightRange', 0.5, 8).name('Alcance').decimals(1);
+        lightFolder.add(this.settings, 'buildingLights', 0, MAX_POINT_LIGHTS - trafficLights.length, 1)
+            .name('Edificios con luz')
+            .onFinishChange(() => this.pickBuildingLights());
+        lightFolder.add(this.settings, 'trafficLightWeight', 0, 2).name('Semáforos').decimals(2);
+        lightFolder.add(this.settings, 'buildingLightWeight', 0, 3).name('Edificios').decimals(2);
 
         // Dia y noche: hora, ciclo automatico y atajos
         this.sky.setupUI(gui);
@@ -774,6 +945,8 @@ async function main(): Promise<number> {
 
     await getAgents(scene, CAR_MODELS);
     await getTrafficLights(scene, 'trafficLight');
+    // LUCES: despues de tener calles, edificios y semaforos
+    scene.pickBuildingLights();
 
     scene.setupUI();
     scene.draw(0);

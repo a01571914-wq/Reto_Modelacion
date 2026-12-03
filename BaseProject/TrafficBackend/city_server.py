@@ -10,6 +10,9 @@ from traffic_base.model import CityModel
 
 # Size of the board:
 number_agents = 10
+# Aparicion de coches: cada cuantos steps y cuantos (1 por esquina = 4)
+spawn_every = 10
+cars_per_spawn = 4
 width = 28
 height = 28
 cityModel = None
@@ -26,12 +29,15 @@ cors = CORS(app, origins=["http://localhost"])
 @cross_origin()
 def initModel():
     global currentStep, cityModel, number_agents, width, height
+    global spawn_every, cars_per_spawn
 
     if request.method == "POST":
         try:
             number_agents = int(request.json.get("NAgents"))
             width = int(request.json.get("width"))
             height = int(request.json.get("height"))
+            spawn_every = int(request.json.get("spawnEvery", spawn_every))
+            cars_per_spawn = int(request.json.get("carsPerSpawn", cars_per_spawn))
             currentStep = 0
 
         except Exception as e:
@@ -41,12 +47,30 @@ def initModel():
     print(f"Model parameters:{number_agents, width, height}")
 
     # Create the model using the parameters sent by the application
-    cityModel = CityModel(number_agents)
+    cityModel = CityModel(number_agents, spawn_every=spawn_every,
+                          cars_per_spawn=cars_per_spawn)
 
     # Return a message to saying that the model was created successfully
     return jsonify(
         {"message": f"Parameters recieved, model initiated.\nSize: {width}x{height}"}
     )
+
+
+# Cambia la aparicion de coches sin reiniciar la simulacion (sliders de la GUI)
+@app.route("/config", methods=["POST"])
+@cross_origin()
+def config():
+    global spawn_every, cars_per_spawn
+    try:
+        spawn_every = max(1, int(request.json.get("spawnEvery", spawn_every)))
+        cars_per_spawn = min(4, max(1, int(request.json.get("carsPerSpawn", cars_per_spawn))))
+        if cityModel is not None:
+            cityModel.spawn_every = spawn_every
+            cityModel.cars_per_spawn = cars_per_spawn
+        return jsonify({"spawnEvery": spawn_every, "carsPerSpawn": cars_per_spawn})
+    except Exception as e:
+        print(e)
+        return jsonify({"message": "Error with config"}), 500
 
 
 # This route will be used to get the positions of the agents
