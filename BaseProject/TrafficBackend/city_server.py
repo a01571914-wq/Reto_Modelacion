@@ -14,20 +14,18 @@ from traffic_base.model import CityModel
 number_agents = 10
 # Aparicion de coches: cada cuantos steps y cuantos (1 por esquina = 4)
 spawn_every = 10
-cars_per_spawn = 4
+cars_per_spawn = 8
 width = 28
 height = 28
 cityModel = None
 currentStep = 0
 
-# API del concurso: validacion de intentos.
-# Dentro de Docker, 'localhost' es el propio contenedor. Si el API corre en tu
-# compu, define CONTEST_API_URL=http://host.docker.internal:5000/api/
-CONTEST_URL = os.environ.get("CONTEST_API_URL", "http://localhost:5000/api/")
-CONTEST_ENDPOINT = "validate_attempt"
-CONTEST_YEAR = 2024
-CONTEST_CLASSROOM = 301
-CONTEST_TEAM = "Equipo 1"
+
+CONTEST_URL = os.environ.get("CONTEST_API_URL", "http://10.49.12.56:5000/api/")
+CONTEST_ENDPOINT = "attempt"
+CONTEST_YEAR = 2026
+CONTEST_CLASSROOM = 322
+CONTEST_TEAM = "Cars 1/2"
 
 # This application will be used to interact with WebGL
 app = Flask("Traffic example")

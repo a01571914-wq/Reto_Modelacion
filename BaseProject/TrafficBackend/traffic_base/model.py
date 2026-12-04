@@ -3,6 +3,7 @@ from mesa.discrete_space import OrthogonalMooreGrid
 from .agent import *
 from .astar import a_star
 import json
+import requests
 
 
 class CityModel(Model):
@@ -103,7 +104,7 @@ class CityModel(Model):
                 continue
             dx, dy = self.MOVES[d]
             edges = []
-            # 1. Enfrente: cualquier calle que no vaya en sentido contrario
+            #Enfrente: cualquier calle que no vaya en sentido contrario
             front = (pos[0] + dx, pos[1] + dy)
             fd = self.road_direction(front)
             if fd is not None and fd != self.OPPOSITE[d]:
@@ -113,14 +114,14 @@ class CityModel(Model):
                     continue
                 sx, sy = self.MOVES[side]
                 beside = (pos[0] + sx, pos[1] + sy)
-                # 2. Vuelta: la calle de al lado sale hacia ese lado
+                #Vuelta: la calle de al lado sale hacia ese lado
                 if self.road_direction(beside) == side:
                     edges.append((beside, 1))
-                # 3. Cambio de carril: diagonal adelante, mismo sentido
+                #Cambio de carril: diagonal adelante, mismo sentido
                 diag = (pos[0] + dx + sx, pos[1] + dy + sy)
                 if self.road_direction(diag) == d:
                     edges.append((diag, 2))
-            # 4. Entrar a un destino que esté pegado (enfrente o a un lado)
+            #Entrar a un destino que esté pegado (enfrente o a un lado)
             for mx, my in self.MOVES.values():
                 nxt = (pos[0] + mx, pos[1] + my)
                 if self.is_destination(nxt):
@@ -168,3 +169,4 @@ class CityModel(Model):
         if (self.steps - 1) % self.spawn_every == 0:
             self.spawn_cars()
         self.agents.shuffle_do("step")
+        

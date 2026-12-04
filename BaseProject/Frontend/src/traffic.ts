@@ -139,7 +139,6 @@ class TrafficScene extends Scene {
     whiteTexture!: WebGLTexture;
 
     camera: Camera3D;
-    // Paso 2. No se llama 'lights' porque Scene ya tiene un campo con ese nombre
     sun: Light3D;
     // Cielo y ciclo de dia / noche: tambien mueve la luz 'sun'
     sky: DaySky;
@@ -168,9 +167,7 @@ class TrafficScene extends Scene {
             [18, 0, 17]);   // Centro del mapa
         this.camera.setupControls();
 
-        // Paso 2: una luz arriba del mapa (igual que 02_lit_objects.ts).
-        // Los valores de abajo son solo iniciales: DaySky los reescribe
-        // en cada frame segun la hora del dia.
+        // Luz arriba del mapa
         this.sun = new Light3D(
             0,                      // ID
             [18, 30, 25],           // Posicion
@@ -184,9 +181,7 @@ class TrafficScene extends Scene {
         // LUCES: empieza de noche para que se vean las luces
         this.sky.settings.hour = 0;
 
-        // Paso 3: un objeto base por tipo. Los demas se copian de estos.
-        // Autos: se acomodan solos (ver loadCar). 'nose' es hacia donde
-        // apunta el frente del modelo en su archivo OBJ.
+        // Un objeto base por tipo.
         this.loadCar('mcqueen', mcqueenObj, mcqueenMtl, [0.85, 0.05, 0.05, 1.0], '+z');
         this.loadCar('luigi', luigiObj, luigiMtl, [0.95, 0.8, 0.1, 1.0], '+z');
         this.loadCar('filmore', filmoreObj, filmoreMtl, [0.45, 0.75, 0.55, 1.0], '+z');
@@ -194,7 +189,6 @@ class TrafficScene extends Scene {
         this.loadCar('guido', guidoObj, guidoMtl, [0.2, 0.45, 0.85, 1.0], '+z');
         this.loadCar('mater', materObj, materMtl, [0.55, 0.4, 0.25, 1.0], '+z');
         this.loadCar('ramone', ramoneObj, ramoneMtl, [0.6, 0.2, 0.7, 1.0], '+z');
-        // Chick Hicks: su frente esta hacia +X en el OBJ, no hacia +Z
         this.loadCar('model', modelObj, modelMtl, [0.5, 0.5, 0.5, 1.0], '+x');
         this.loadCar('sheriff', sheriffObj, sheriffMtl, [0.1, 0.1, 0.1, 1.0], '+z');
         this.loadCar('dochudson', docHudsonObj, docHudsonMtl, [0.1, 0.15, 0.4, 1.0], '+z');
@@ -206,19 +200,12 @@ class TrafficScene extends Scene {
         this.loadModel('building', cubeObj, '', 0.45, [0.55, 0.6, 0.7, 1.0]);
         // Edificios: los del OBJ del skyline
         this.loadSkyline(skylineObj, skylineMtl, 0.9, 2.5);
-        // Calle: tramo recto de road.obj (largo en Z, banquetas a los lados),
-        // ajustado a una celda y girado segun la direccion (ver loadTile)
         this.loadTile('road', roadObj, '', [0.3, 0.3, 0.32, 1.0], 0.08);
 
         this.loadCar('destination', cozyConeObj, cozyConeMtl, [0.95, 0.45, 0.1, 1.0], '+x', 0.8);
     }
 
-    /*
-     * Prepara un OBJ para el ObjLoader:
-     *  - Parte las caras de 4+ vertices en triangulos, porque el ObjLoader
-     *    solo sabe leer triangulos.
-     *  - Si se da 'skipMaterial', quita las caras de ese material.
-     */
+
     cleanObj(objString: string, skipMaterial: string = ''): string {
         let skip = false;
         const out: string[] = [];
@@ -240,13 +227,7 @@ class TrafficScene extends Scene {
         return out.join('\n');
     }
 
-    /*
-     * Carga una loseta de calle y la ajusta a una celda de 1 x 1:
-     *  - Se gira para que su eje Z quede en X, la direccion "Right"
-     *    (0 grados). getRoads la gira segun la direccion de la calle.
-     *  - Se estira para cubrir la celda completa (asi las losetas se unen).
-     *  - Su cara de arriba queda en y = 0 y mide 'height' de grueso.
-     */
+
     loadTile(name: string, objString: string, mtlString: string,
              color: Color, height: number = 0.05): void {
         const loader = new ObjLoader();
@@ -275,7 +256,6 @@ class TrafficScene extends Scene {
             }
         }
 
-        // Centrar en X y Z con tamano 1, y dejar la cara de arriba en y = 0
         for (let i = 0; i < pos.length; i += 3) {
             pos[i]     = (pos[i]     - min[0]) / (max[0] - min[0]) - 0.5;
             pos[i + 1] = ((pos[i + 1] - min[1]) / (max[1] - min[1]) - 1) * height;
@@ -289,10 +269,9 @@ class TrafficScene extends Scene {
                                color, pos.length / 3);
     }
 
-    /*
-     * TEXTURAS: el modelo entero es una sola pieza con la imagen
-     * public/textures/<folder>/<file>. Si la imagen no esta, usa 'fallback'.
-     */
+    
+    //TEXTURAS: el modelo entero es una sola pieza con la imagen
+     
     setupTexturedPart(object: Object3DProgram, folder: string, file: string,
                       fallback: Color, count: number): void {
         const part: ModelPart = {
@@ -312,11 +291,7 @@ class TrafficScene extends Scene {
         MODEL_PARTS.set(object.template, [part]);
     }
 
-    /*
-     * Paso 3: lee un OBJ (y su MTL, si hay) y crea el objeto base 'name'.
-     * El shader Phong usa un solo color por objeto: si no se da 'color'
-     * se toma el Kd del primer material del MTL.
-     */
+
     loadModel(name: string, objString: string, mtlString: string,
               scale: number, color?: Color): void {
         const loader = new ObjLoader();
@@ -334,13 +309,7 @@ class TrafficScene extends Scene {
         object.transforms.s = {x: scale, y: scale, z: scale};
     }
 
-    /*
-     * Paso 3: carga un modelo de auto y lo deja listo para el mapa:
-     *  - Lo gira para que su frente ('nose') quede hacia +X, que es la
-     *    direccion "Right" (0 grados) de setHeading en api_connection.ts.
-     *  - Lo centra en X y Z, y lo apoya en el suelo (Y minima = 0).
-     *  - Lo escala para que su lado mas largo mida 'fit' (0.9 = cabe en una celda).
-     */
+
     loadCar(name: string, objString: string, mtlString: string,
             color: Color, nose: '+x' | '-x' | '+z' | '-z', fit: number = 0.9): void {
         const loader = new ObjLoader();
@@ -349,7 +318,6 @@ class TrafficScene extends Scene {
         const pos = objArrays.a_position.data;
         const nor = objArrays.a_normal.data;
 
-        // Girar en Y para que el frente quede hacia +X
         for (const data of [pos, nor]) {
             for (let i = 0; i < data.length; i += 3) {
                 const x = data[i];
@@ -374,25 +342,17 @@ class TrafficScene extends Scene {
         const cx = (min[0] + max[0]) / 2;
         const cz = (min[2] + max[2]) / 2;
 
-        // Centrar, apoyar en el suelo y escalar
         for (let i = 0; i < pos.length; i += 3) {
             pos[i]     = (pos[i]     - cx)     * s;
             pos[i + 1] = (pos[i + 1] - min[1]) * s;
             pos[i + 2] = (pos[i + 2] - cz)     * s;
         }
 
-        // TEXTURAS: programa 'texture' y una pieza por material
         const object = this.addObject(name, 'texture', objArrays, color);
         this.setupParts(name, object, loader.groups, color);
     }
 
-    /*
-     * TEXTURAS: carga una imagen como textura de WebGL (igual que
-     * 11_Lighting/06_light_textures.ts del profe).
-     * Las imagenes van en public/textures/<modelo>/, y Vite las sirve en
-     * /textures/<modelo>/<archivo>.
-     * Si la imagen no existe, se llama onError y el material usa su Kd.
-     */
+
     getTexture(model: string, file: string, onError: () => void): WebGLTexture {
         const url = encodeURI(`/textures/${model}/${file}`);
         const cached = this.textureCache.get(url);
@@ -402,9 +362,7 @@ class TrafficScene extends Scene {
         const { gl } = this;
         const texture = twgl.createTexture(gl, {
             src: url,
-            // Las 'vt' del OBJ empiezan abajo; las imagenes, arriba
             flipY: 1,
-            // Mientras carga se ve blanca (en vez del azul de twgl)
             color: [1, 1, 1, 1],
             min: gl.LINEAR_MIPMAP_LINEAR,
             mag: gl.LINEAR,
@@ -418,14 +376,7 @@ class TrafficScene extends Scene {
         return texture;
     }
 
-    /*
-     * TEXTURAS: crea las piezas (una por cada 'usemtl') del modelo 'name'.
-     *  - Con map_Kd: textura de la imagen y color difuso blanco.
-     *    Si la imagen no esta en public/textures, usa el color 'fallback'
-     *    (el que ya le dabas a cada auto en loadCar).
-     *  - Sin map_Kd: textura blanca y color difuso = Kd.
-     *  - Ks y Ns del MTL para el brillo (el reflejo de la luz).
-     */
+
     setupParts(name: string, object: Object3DProgram,
                groups: MaterialGroup[], fallback: Color): void {
         const parts: ModelPart[] = groups.map(group => {
@@ -458,18 +409,7 @@ class TrafficScene extends Scene {
      * 19 edificios (objetos 'o BACKGROUND_BUILDING...') regados por la
      * escena, y 7 luces de azotea ('o RED_FLARE...', 'o Flare').
      *
-     *  - Cada bloque 'o' cuyo nombre tenga 'BUILDING' es un edificio.
-     *  - Las luces se ignoran: son cuadros planos que solo se ven bien con
-     *    su textura transparente.
-     *  - TEXTURAS: cada edificio usa la imagen (map_Kd) de su material:
-     *    BACKGROUND_BUILDING_1_DIFFUSE_TEST.png o ..._2_..., en
-     *    public/textures/skyline/. Las 'vt' del OBJ ya apuntan a esas imagenes.
-     *  - El OBJ se lee UNA sola vez y despues se reparten los triangulos.
-     *  - Cada edificio se centra, se apoya en y = 0 y se escala igual en
-     *    los 3 ejes para que su lado mas largo (en X/Z) mida 'fit' y su
-     *    altura no pase de 'maxHeight' (son rascacielos muy altos).
-     *  - Se crean los objetos base 'skyline0', 'skyline1', ...
-     *    (en BUILDING_MODELS).
+     * Implementacion de IA
      */
     loadSkyline(objString: string, mtlString: string,
                 fit: number = 0.9, maxHeight: number = 2.5): void {
@@ -614,8 +554,7 @@ class TrafficScene extends Scene {
             u_shininess: object.shininess ?? 30,
         }
 
-        // Cada objeto se dibuja con su propia geometria (la de su objeto base).
-        // Asi en la misma lista puede haber autos de modelos distintos.
+    
         const { gl } = this;
         gl.useProgram(object.programInfo.program);
         twgl.setUniforms(object.programInfo, uniforms);
@@ -632,7 +571,6 @@ class TrafficScene extends Scene {
         for (const part of parts) {
             const min = this.settings.minSpecular;
             twgl.setUniforms(object.programInfo, {
-                // LUCES: los edificios escogidos brillan con su color neon
                 u_ambientColor: glow ? this.glowColor(part.diffuse, glow) : part.diffuse,
                 u_diffuseColor: part.diffuse,
                 u_specularColor: [
@@ -651,8 +589,7 @@ class TrafficScene extends Scene {
     async render(deltaTime: number): Promise<number> {
         const { gl } = this;
 
-        // Se borra el color y la profundidad. El cielo cubre toda la
-        // pantalla, asi que el color de fondo ya no se ve.
+
         gl.clearColor(0.6, 0.8, 1.0, 1);
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
@@ -662,7 +599,6 @@ class TrafficScene extends Scene {
         // Dia y noche: avanza la hora y ajusta la luz ANTES de mandarla
         this.sky.update(deltaTime);
 
-        // Paso 2: mandar la luz a los shaders (sin esto todo se ve negro)
         const globalUniforms = {
             u_viewWorldPosition: this.camera.posArray,
             u_lightWorldPosition: this.sun.posArray,
@@ -681,13 +617,10 @@ class TrafficScene extends Scene {
         // El cielo va primero: lo demas se dibuja encima
         this.sky.draw(viewProjectionMatrix, this.camera.posArray);
 
-        // Paso 4: mapa estatico
         this.renderList(roads, viewProjectionMatrix);
         this.renderList(obstacles, viewProjectionMatrix);
         this.renderList(destinations, viewProjectionMatrix);
-        // Paso 6: semaforos
         this.renderList(trafficLights, viewProjectionMatrix);
-        // Paso 7: autos con interpolacion
         this.renderAgents(viewProjectionMatrix);
 
         // Time since the last update, used for the interpolation
@@ -818,8 +751,7 @@ class TrafficScene extends Scene {
             cam.target.z = 17;
             cam.panOffset = [0, 0, 0];
         } }, 'reset').name('vista inicial');
-        // Con la vista inicial el horizonte queda fuera de pantalla: esta
-        // vista baja la camara para ver el sol, la luna y las estrellas.
+
         camFolder.add({ cielo: () => {
             cam.elevation = 0.12;
             cam.distance = 55;
@@ -839,13 +771,7 @@ class TrafficScene extends Scene {
 }
 
 
-/*
- * Paso 4: ajusta los edificios despues de pedirlos al servidor.
- * Cada edificio es uno de los del skyline (ya vienen centrados, apoyados
- * en y = 0 y del tamano de una celda, ver loadSkyline). Aqui solo se
- * apoyan en el suelo, se giran 0/90/180/270 grados y se les da un color
- * de fachada, para que edificios iguales no se vean identicos.
- */
+
 function placeBuildings(): void {
     for (const building of obstacles) {
         building.transforms.s = {x: 1, y: 1, z: 1};
@@ -876,9 +802,7 @@ async function main(): Promise<number> {
 
     await initAgentsModel();
 
-    // Paso 4: el mapa se pide una sola vez al iniciar
-    // Cada edificio toma uno de los del skyline al azar
-    // (si no se cargo ninguno, se usa el cubo de antes)
+
     await getObstacles(scene, BUILDING_MODELS.length > 0 ? BUILDING_MODELS : 'building');
     await getRoads(scene, 'road');
     await getDestinations(scene, 'destination');
