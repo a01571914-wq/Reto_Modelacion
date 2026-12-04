@@ -20,3 +20,75 @@ Tomar las rutas menos congestionadas. Quizás no más las cortas, pero las rutas
 Que permita a los semáforos coordinar sus tiempos y, así, reducir la congestión de un cruce. O, quizás, indicar en qué momento un vehículo va a cruzar una intersección y que de esta forma, el semáforo puede determinar el momento y duración de la luz verde.
 
 Video: https://youtu.be/ZwiyyBWyVQk 
+
+## Cómo correr el proyecto (Docker en WSL)
+
+### Requisitos
+- Windows con WSL (Ubuntu)
+- Docker Engine y Docker Compose instalados dentro de WSL
+
+### 1. Instalar Docker en WSL (solo la primera vez)
+
+```bash
+sudo apt update
+sudo apt install -y ca-certificates curl
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
+
+sudo apt update
+sudo apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+```
+
+Para usar Docker sin `sudo`:
+
+```bash
+sudo usermod -aG docker $USER
+```
+
+Después cierra WSL desde PowerShell con `wsl --shutdown` y vuelve a abrir la terminal.
+
+Verifica la instalación:
+
+```bash
+docker run hello-world
+docker compose version
+```
+
+### 2. Clonar y correr el proyecto
+
+```bash
+git clone https://github.com/a01571914-wq/Reto_Modelacion.git
+cd Reto_Modelacion/BaseProject
+docker compose up --build
+```
+
+Abre en el navegador: **http://localhost:5173**
+
+| Servicio | Puerto |
+|----------|--------|
+| Backend (Flask / Mesa) | 8585 |
+| Frontend (Vite / WebGL) | 5173 |
+
+### 3. Correrlo de nuevo
+
+```bash
+cd Reto_Modelacion/BaseProject
+docker compose up
+```
+
+Usa `docker compose up --build` si cambiaste código o dependencias.
+
+### Comandos útiles
+
+| Comando | Qué hace |
+|---------|----------|
+| `docker compose up -d` | Corre en segundo plano |
+| `docker compose down` | Detiene los contenedores |
+| `docker compose logs -f` | Muestra los logs |
+| `sudo service docker start` | Inicia Docker si aparece `Cannot connect to the Docker daemon` |
+
+### Problemas comunes
+- **`permission denied ... docker.sock`**: tu usuario no está en el grupo `docker`. Corre `sudo usermod -aG docker $USER` y reinicia WSL con `wsl --shutdown`.
+- **Conflicto con Docker Desktop**: si lo tienes instalado en Windows, desactiva su integración con WSL para no mezclar las dos instalaciones.
